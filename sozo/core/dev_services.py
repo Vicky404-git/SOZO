@@ -150,7 +150,7 @@ def undo_release(version: str):
 def sync_documentation():
     root_dir = Path.cwd()
     skeleton = []
-    valid_extensions = [".py", ".java", ".js", ".ts", ".c", ".cpp", ".h", ".hpp", ".rs", ".md", ".html"]
+    valid_extensions = [".py", ".java", ".js", ".ts", ".c", ".cpp", ".h", ".hpp", ".rs", ".html"]
     
     valid_files = []
     for filepath in root_dir.rglob("*"):
