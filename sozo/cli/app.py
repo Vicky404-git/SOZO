@@ -16,7 +16,9 @@ app = typer.Typer(
 )
 
 def show_manual_in_terminal():
-    manual_path = Path(__file__).resolve().parent.parent.parent / "MANUAL.md"
+    manual_path = (
+        Path(__file__).resolve().parent.parent.parent
+            / "docs" / "normal" / "MANUAL.md" )
     if not manual_path.exists():
         print("[red]MANUAL.md not found![/red] Make sure it is in the root SOZO folder.")
         raise typer.Exit()
