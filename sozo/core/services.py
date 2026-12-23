@@ -281,3 +281,10 @@ def build_concept(keyword: str) -> dict:
             concept_data["events"].append(e)
             
     return concept_data
+
+def get_standup_events(target_date: str | None = None):
+    if target_date:
+        day = parse_datetime(target_date).date().isoformat()
+    else:
+        day = (datetime.now() - timedelta(days=1)).date().isoformat()
+    return fetch_events_by_date(day)
