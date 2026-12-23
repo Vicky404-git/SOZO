@@ -31,7 +31,14 @@ def get_groq_api_key():
 
 
 def get_manual_path() -> Path | None:
-    for candidate in (SOZO_DIR / "MANUAL.md", Path.cwd() / "MANUAL.md", REPO_ROOT / "MANUAL.md"):
+    candidates = (
+        SOZO_DIR / "MANUAL.md",
+        Path.cwd() / "docs" / "normal" / "MANUAL.md",
+        REPO_ROOT / "docs" / "normal" / "MANUAL.md",
+        Path.cwd() / "MANUAL.md",
+        REPO_ROOT / "MANUAL.md",
+    )
+    for candidate in candidates:
         if candidate.exists():
             return candidate
     return None
