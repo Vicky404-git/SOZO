@@ -5,7 +5,7 @@ import time
 from groq import Groq
 from sozo.core.runtime import get_groq_api_key
 
-DEFAULT_MODEL = os.getenv("SOZO_MODEL", "qwen/qwen3-32b")
+DEFAULT_MODEL = os.getenv("SOZO_MODEL", "qwen/qwen3.8-27b")
 
 
 def _strip_thinking(text: str) -> str:
