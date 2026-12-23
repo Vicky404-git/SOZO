@@ -119,10 +119,10 @@ Output ONLY the commit message.
 
 def parse_natural_language_events(text: str) -> list[dict]:
     prompt = f"""
-Extract one or more distinct structured events from this text.
+Extract structured JSON for one or more distinct events from this text.
 If the text describes multiple separate actions, split them into separate objects in the "events" list.
 
-Format:
+Return valid JSON in this exact format:
 {{
   "events": [
     {{
@@ -150,7 +150,6 @@ Text: "{text}"
     if isinstance(data, dict) and "value" in data:
         return [data]
     return [{"category": "log", "value": text, "tags": []}]
-
 
 def parse_natural_language_event(text: str) -> dict:
     return parse_natural_language_events(text)[0]
