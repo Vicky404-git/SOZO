@@ -98,3 +98,46 @@ def update_event(event_id, category, value, tags, files, relates_to=None, durati
         (category, value, tags, files, relates_to, duration, deadline, priority, event_id),
         commit=True
     )
+
+def insert_events_batch(rows: list[tuple]):
+    """Insert multiple event tuples atomically in a single transaction."""
+    conn = get_connection()
+    try:
+        with conn:
+            conn.executemany(
+                """INSERT INTO events
+                   (timestamp, category, value, created_at, remind, tags, files, relates_to, duration, deadline, priority, scheduled_start)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                rows,
+            )
+    finally:
+        conn.close()
+
+
+def delete_event(event_id: int):
+    conn = get_connection()
+    try:
+        with conn:
+            conn.execute("UPDATE events SET relates_to = NULL WHERE relates_to = ?", (event_id,))
+            cur = conn.execute("DELETE FROM events WHERE id = ?", (event_id,))
+            if cur.rowcount == 0:
+                raise ValueError(f"Event {event_id} not found.")
+    finally:
+        conn.close()
+
+
+def update_event(event_id, category, value, tags, files, relates_to=None, duration=None, deadline=None, priority=2):
+    conn = get_connection()
+    try:
+        with conn:
+            cur = conn.execute(
+                """UPDATE events
+                   SET category = ?, value = ?, tags = ?, files = ?,
+                       relates_to = ?, duration = ?, deadline = ?, priority = ?
+                   WHERE id = ?""",
+                (category, value, tags, files, relates_to, duration, deadline, priority, event_id),
+            )
+            if cur.rowcount == 0:
+                raise ValueError(f"Event {event_id} not found.")
+    finally:
+        conn.close()

@@ -1,11 +1,28 @@
+import shutil
 import sqlite3
-from sozo.core.runtime import DB_PATH
+from datetime import datetime
+from pathlib import Path
+from sozo.core.runtime import DB_PATH, SOZO_DIR
+
 
 def get_connection():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    return sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=5.0)
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 5000")
+    conn.execute("PRAGMA journal_mode = WAL")
+    return conn
+
+
+def backup_database(destination: Path) -> Path:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with get_connection() as src, sqlite3.connect(destination) as dst:
+        src.backup(dst)
+    return destination
+
 
 def initialize_database():
+    db_existed = DB_PATH.exists()
     conn = get_connection()
     cursor = conn.cursor()
 
@@ -21,27 +38,35 @@ def initialize_database():
         )
     """)
 
-    # Migrations
     cursor.execute("PRAGMA table_info(events)")
     columns = [col[1] for col in cursor.fetchall()]
-    
+
+    pending_migrations = []
     if "tags" not in columns:
-        cursor.execute("ALTER TABLE events ADD COLUMN tags TEXT DEFAULT ''")
+        pending_migrations.append("ALTER TABLE events ADD COLUMN tags TEXT DEFAULT ''")
     if "files" not in columns:
-        cursor.execute("ALTER TABLE events ADD COLUMN files TEXT DEFAULT ''")
+        pending_migrations.append("ALTER TABLE events ADD COLUMN files TEXT DEFAULT ''")
     if "relates_to" not in columns:
-        cursor.execute("ALTER TABLE events ADD COLUMN relates_to INTEGER DEFAULT NULL")
-        
-    # --- V2 TIMETABLE MIGRATIONS ---
+        pending_migrations.append("ALTER TABLE events ADD COLUMN relates_to INTEGER DEFAULT NULL")
     if "duration" not in columns:
-        cursor.execute("ALTER TABLE events ADD COLUMN duration INTEGER DEFAULT NULL")
+        pending_migrations.append("ALTER TABLE events ADD COLUMN duration INTEGER DEFAULT NULL")
     if "deadline" not in columns:
-        cursor.execute("ALTER TABLE events ADD COLUMN deadline TEXT DEFAULT NULL")
+        pending_migrations.append("ALTER TABLE events ADD COLUMN deadline TEXT DEFAULT NULL")
     if "priority" not in columns:
-        cursor.execute("ALTER TABLE events ADD COLUMN priority INTEGER DEFAULT 2") # 1=High, 2=Med, 3=Low
+        pending_migrations.append("ALTER TABLE events ADD COLUMN priority INTEGER DEFAULT 2")
     if "scheduled_start" not in columns:
-        cursor.execute("ALTER TABLE events ADD COLUMN scheduled_start TEXT DEFAULT NULL")
+        pending_migrations.append("ALTER TABLE events ADD COLUMN scheduled_start TEXT DEFAULT NULL")
+
+    if pending_migrations:
+        if db_existed:
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            backup_path = SOZO_DIR / "backups" / f"pre-migration-{stamp}.db"
+            backup_path.parent.mkdir(parents=True, exist_ok=True)
+            with sqlite3.connect(backup_path) as dst:
+                conn.backup(dst)
+
+        for sql in pending_migrations:
+            cursor.execute(sql)
 
     conn.commit()
     conn.close()
-
