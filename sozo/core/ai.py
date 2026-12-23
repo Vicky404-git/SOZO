@@ -116,6 +116,27 @@ Output ONLY the commit message.
 
 
 # ---------- Natural Language Event Parser (Multi-Event) ----------
+def _validate_event_item(item: dict) -> dict:
+    if not isinstance(item, dict):
+        raise ValueError("AI returned a non-object event entry.")
+
+    category = item.get("category")
+    value = item.get("value")
+    tags = item.get("tags", [])
+
+    if not isinstance(category, str) or not category.strip():
+        raise ValueError("AI returned an invalid or empty event category.")
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("AI returned an empty event description.")
+    if not isinstance(tags, list) or any(not isinstance(t, str) for t in tags):
+        raise ValueError("AI returned invalid tags (expected list of strings).")
+
+    return {
+        "category": category.strip().lower(),
+        "value": value.strip(),
+        "tags": [t.strip() for t in tags if t.strip()],
+    }
+
 
 def parse_natural_language_events(text: str) -> list[dict]:
     prompt = f"""
@@ -143,13 +164,19 @@ Text: "{text}"
     )
 
     cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", result.strip())
-    data = json.loads(cleaned)
+    try:
+        data = json.loads(cleaned)
+    except json.JSONDecodeError as exc:
+        raise ValueError("AI returned invalid JSON.") from exc
 
-    if isinstance(data, dict) and isinstance(data.get("events"), list) and data["events"]:
-        return data["events"]
-    if isinstance(data, dict) and "value" in data:
-        return [data]
-    return [{"category": "log", "value": text, "tags": []}]
+    if not isinstance(data, dict):
+        raise ValueError("AI response must be a JSON object.")
+
+    raw_events = data.get("events")
+    if not isinstance(raw_events, list) or not raw_events:
+        raise ValueError("AI returned no structured events.")
+
+    return [_validate_event_item(item) for item in raw_events]
 
 def parse_natural_language_event(text: str) -> dict:
     return parse_natural_language_events(text)[0]

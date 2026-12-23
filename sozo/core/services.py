@@ -66,18 +66,24 @@ def add_event(category, value, at=None, remind=False, tags=None, files=None, rel
 
 def log_natural_events(text: str) -> list[tuple[str, str, list[str]]]:
     from sozo.core.ai import parse_natural_language_events
-    parsed_items = parse_natural_language_events(text)
+    from sozo.core.repos import insert_events_batch
 
+    parsed_items = parse_natural_language_events(text)
+    now_iso = datetime.now().isoformat()
+    project = detect_project()
+
+    rows = []
     saved = []
     for item in parsed_items:
-        category = str(item.get("category", "log")).lower().strip() or "log"
-        value = str(item.get("value", text)).strip() or text
-        tags = item.get("tags", [])
-        if not isinstance(tags, list):
-            tags = []
-        final_tags = add_event(category, value, tags=tags)
-        saved.append((category, value, final_tags))
+        category = item["category"]
+        value = item["value"]
+        tags_list = list(item["tags"])
+        if project and project not in tags_list:
+            tags_list.append(project)
+        rows.append((now_iso, category, value, now_iso, 0, ",".join(tags_list), "", None, None, None, 2, None))
+        saved.append((category, value, tags_list))
 
+    insert_events_batch(rows)
     return saved
 
 

@@ -17,6 +17,25 @@ DAEMONV_PORT = 9333
 START_HOUR = 9
 END_HOUR = 17
 
+import fcntl
+import shutil
+import subprocess
+from sozo.core.runtime import SOZO_DIR
+
+
+def _send_notify_send(message: str) -> bool:
+    if not shutil.which("notify-send"):
+        return False
+    try:
+        res = subprocess.run(
+            ["notify-send", "Sōzō Reminder", message],
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+        return res.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 # =========================================================
 # DAEMONV BRIDGE
@@ -149,50 +168,65 @@ class KosmoEngine:
 
     def run(self):
         signal.signal(signal.SIGINT, self._shutdown)
+        SOZO_DIR.mkdir(parents=True, exist_ok=True)
+        lock_file = open(SOZO_DIR / "kosmo.lock", "w")
+        try:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("Another Kosmo instance is already running.")
+            sys.exit(1)
 
-        status = "DaemonV connected" if _daemonv_running() else "terminal fallback"
+        status = "DaemonV connected" if _daemonv_running() else "notify-send/terminal mode"
         print(f"🌌 Kosmo awakened ({status})")
 
-        while True:
-            self.check_due_events()
-            time.sleep(self.interval)
+        try:
+            while True:
+                self.check_due_events()
+                time.sleep(self.interval)
+        finally:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+            lock_file.close()
 
     def check_due_events(self):
         """Fire reminders for due events AND auto-scheduled task prompts."""
         conn = get_connection()
-        cursor = conn.cursor()
-        now = datetime.datetime.now().isoformat()
+        try:
+            cursor = conn.cursor()
+            now = datetime.datetime.now().isoformat()
 
-        cursor.execute("""
-            SELECT id, category, value
-            FROM events
-            WHERE (
-                (timestamp <= ? AND remind = 1)
-                OR
-                (scheduled_start <= ? AND scheduled_start IS NOT NULL)
-            )
-            AND reminded = 0
-        """, (now, now))
+            cursor.execute("""
+                SELECT id, category, value
+                FROM events
+                WHERE (
+                    (timestamp <= ? AND remind = 1)
+                    OR
+                    (scheduled_start <= ? AND scheduled_start IS NOT NULL)
+                )
+                AND reminded = 0
+            """, (now, now))
 
-        rows = cursor.fetchall()
+            rows = cursor.fetchall()
 
-        for event_id, category, value in rows:
-            message = f"{category} → {value}"
-            self.send_nudge(message)
-            cursor.execute(
-                "UPDATE events SET reminded = 1 WHERE id = ?",
-                (event_id,)
-            )
+            for event_id, category, value in rows:
+                message = f"{category} → {value}"
+                if self.send_nudge(message):
+                    with conn:
+                        conn.execute("UPDATE events SET reminded = 1 WHERE id = ?", (event_id,))
+        finally:
+            conn.close()
 
-        conn.commit()
-        conn.close()
-
-    def send_nudge(self, message: str):
-        """Send via DaemonV desktop notification, fall back to terminal."""
+    def send_nudge(self, message: str) -> bool:
+        """Send via DaemonV, then notify-send, then interactive terminal."""
         if _send_to_daemonv(message):
             print(f"✨ DaemonV: {message}")
-        else:
+            return True
+        if _send_notify_send(message):
+            print(f"🔔 Desktop: {message}")
+            return True
+        if sys.stdout.isatty():
             print(f"🔔 Reminder: {message}")
+            return True
+        return False   
 
     def _shutdown(self, signum, frame):
         print("\n👋 Kosmo entering silence.")

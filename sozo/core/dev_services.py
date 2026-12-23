@@ -77,7 +77,14 @@ def execute_auto_commit(custom_msg=None):
     return commit_msg, files
 
 
-def execute_release(version: str) -> str:
+def execute_release(version: str, dry_run: bool = False) -> str:
+    exists_proc = subprocess.run(
+        ["git", "show-ref", "--verify", f"refs/tags/{version}"],
+        capture_output=True, text=True, encoding="utf-8"
+    )
+    if exists_proc.returncode == 0 and not dry_run:
+        raise ValueError(f"Tag '{version}' already exists. Run 'sozo unrelease {version}' first or bump the version.")
+
     try:
         last_tag_proc = subprocess.run(
             ["git", "describe", "--tags", "--abbrev=0"],
@@ -99,6 +106,8 @@ def execute_release(version: str) -> str:
         raise ValueError("No new commits found to release since the last tag.")
 
     release_notes = generate_release_notes(commits, version)
+    if dry_run:
+        return release_notes
 
     tag_proc = subprocess.run(
         ["git", "tag", "-a", version, "-m", release_notes],
@@ -122,7 +131,6 @@ def execute_release(version: str) -> str:
     add_event("programming", f"Released version {version}", tags=tags)
 
     return release_notes
-
 
 def undo_release(version: str):
     local_proc = subprocess.run(["git", "tag", "-d", version], capture_output=True, text=True, encoding="utf-8")
