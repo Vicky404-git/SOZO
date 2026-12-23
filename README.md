@@ -2,7 +2,7 @@
 
 > A local-first CLI system for turning raw thoughts, actions, and ideas into structured knowledge.
 
-![Python](https://img.shields.io/badge/python-3.9+-blue.svg)
+![Python](https://img.shields.io/badge/python-3.10+-blue.svg)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![CLI](https://img.shields.io/badge/interface-CLI-grey)
 ![AI Powered](https://img.shields.io/badge/AI-Groq-orange)
@@ -319,6 +319,15 @@ sozoenv\Scripts\activate
 
 ## Install Dependencies
 
+Using `uv` (recommended):
+
+```bash
+uv venv
+source .venv/bin/activate
+uv pip install -e .
+```
+
+Or with standard `pip`:
 ```
 pip install -r requirements.txt
 pip install -e .

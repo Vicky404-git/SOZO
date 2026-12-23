@@ -1,6 +1,6 @@
 [project]
 name = "sozo"
-version = "1.0.0"
+version = "2.0.0"
 description = "Sōzō — Thought → Structure. A local-first CLI system."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -15,9 +15,17 @@ dependencies = [
     "click>=8.4.2",
 ]
 
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+]
+
 [project.scripts]
 sozo = "sozo.main:main"
 
 [build-system]
 requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
