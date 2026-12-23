@@ -16,8 +16,8 @@ from sozo.core.services import (
     add_event, edit_event, list_events, remove_event, show_today,
     search_events, get_stats, export_to_md, search_vault,
     build_concept, get_file_history, get_timeline, create_note,
-    ingest_raw_file, build_knowledge_graph, log_natural_event,
-    get_standup_events,
+    ingest_raw_file, build_knowledge_graph, log_natural_events,
+    get_standup_events, compute_activity_patterns,
 )
 from sozo.cli.utils import (
     display_events, display_stats, display_timeline,
@@ -33,6 +33,15 @@ def _get_note_path(filename: str) -> Path:
         print(f"[red]Could not find any note matching '{filename}'[/red]")
         raise typer.Exit(code=1)
     return found[0]
+
+
+def _split_csv_args(values: list[str] | None) -> list[str] | None:
+    if not values:
+        return None
+    out = []
+    for item in values:
+        out.extend(part.strip() for part in item.split(",") if part.strip())
+    return out
 
 
 def register_commands(app: typer.Typer):
@@ -55,22 +64,27 @@ def register_commands(app: typer.Typer):
     def add(
         category: str,
         value: list[str],
-        at: str = None,
-        remind: bool = False,
-        tags: list[str] = None,
-        files: list[str] = None,
-        relates_to: int = None,
+        at: str = typer.Option(None, "--at"),
+        remind: bool = typer.Option(False, "--remind"),
+        tags: list[str] = typer.Option(None, "--tags", "-t"),
+        files: list[str] = typer.Option(None, "--files", "-f"),
+        relates_to: int = typer.Option(None, "--relates-to"),
         duration: int = typer.Option(None, "--duration", "-d", help="Task duration in minutes"),
         deadline: str = typer.Option(None, "--deadline", help="Strict deadline for the task"),
-        priority: int = typer.Option(2, "--priority", "-p", help="Priority: 1=High, 2=Medium, 3=Low")
+        priority: int = typer.Option(2, "--priority", "-p", help="Priority: 1=High, 2=Medium, 3=Low"),
     ):
         """Manually add a structured event."""
         full_value = " ".join(value)
+        parsed_tags = _split_csv_args(tags)
+        parsed_files = _split_csv_args(files)
         try:
-            final_tags = add_event(category, full_value, at, remind, tags, files, relates_to, duration, deadline, priority)
+            final_tags = add_event(
+                category, full_value, at, remind, parsed_tags, parsed_files,
+                relates_to, duration, deadline, priority
+            )
 
             tag_str = f" [cyan]#{', #'.join(final_tags)}[/cyan]" if final_tags else ""
-            file_str = f" 📎 [dim]{', '.join(files)}[/dim]" if files else ""
+            file_str = f" 📎 [dim]{', '.join(parsed_files)}[/dim]" if parsed_files else ""
             rel_str = f" 🔗 [magenta]Linked to #{relates_to}[/magenta]" if relates_to else ""
             dur_str = f" ⏳ [yellow]{duration}m[/yellow]" if duration else ""
             pri_str = f" ⚡ [red]P{priority}[/red]" if priority != 2 else ""
@@ -83,10 +97,10 @@ def register_commands(app: typer.Typer):
     @app.command()
     def edit(
         event_id: int,
-        category: str = None,
+        category: str = typer.Option(None, "--category", "-c"),
         value: str = typer.Option(None, "--value", "-v"),
-        tags: list[str] = None,
-        files: list[str] = None,
+        tags: list[str] = typer.Option(None, "--tags", "-t"),
+        files: list[str] = typer.Option(None, "--files", "-f"),
         relates_to: int = typer.Option(None, "--relates-to"),
         duration: int = typer.Option(None, "--duration", "-d", help="Task duration in minutes"),
         deadline: str = typer.Option(None, "--deadline", help="Strict deadline for the task"),
@@ -98,8 +112,8 @@ def register_commands(app: typer.Typer):
                 event_id,
                 category=category,
                 value=value,
-                tags=tags,
-                files=files,
+                tags=_split_csv_args(tags),
+                files=_split_csv_args(files),
                 relates_to=relates_to,
                 duration=duration,
                 deadline=deadline,
@@ -182,16 +196,21 @@ def register_commands(app: typer.Typer):
         display_dashboard(get_stats(), show_today(), get_timeline("week"))
 
     @app.command()
-    def note(title: str = None, category: str = None, tags: list[str] = None):
+    def note(
+        title: str = typer.Argument(None),
+        category: str = typer.Option(None, "--category", "-c"),
+        tags: list[str] = typer.Option(None, "--tags", "-t"),
+    ):
         """Open a distraction-free notebook directly in the terminal."""
         print("[bold cyan]📝 Sōzō Notebook[/bold cyan]")
         if not title:
             title = Prompt.ask("[bold yellow]What is the title of this note?[/bold yellow]") or f"Note {datetime.datetime.now().strftime('%Y-%m-%d %H:%M')}"
         if not category:
             category = Prompt.ask("[bold yellow]Category (e.g., journal, ideas, recipe)[/bold yellow]", default="journal")
-        if not tags:
+        parsed_tags = _split_csv_args(tags)
+        if parsed_tags is None:
             raw_tags = Prompt.ask("[bold yellow]Tags (comma separated, or press Enter to skip)[/bold yellow]", default="")
-            tags = [t.strip() for t in raw_tags.split(",") if t.strip()] if raw_tags else []
+            parsed_tags = [t.strip() for t in raw_tags.split(",") if t.strip()] if raw_tags else []
 
         print(f"\n[dim]Opening Editor for '{title}'...[/dim]")
         print("[cyan]Write your thoughts, save (Ctrl+S), and close the window to auto-save.[/cyan]")
@@ -201,7 +220,7 @@ def register_commands(app: typer.Typer):
             print("[yellow]Note creation cancelled.[/yellow]")
             return
         try:
-            filepath, final_tags = create_note(title, category, tags, content.strip())
+            filepath, final_tags = create_note(title, category, parsed_tags, content.strip())
             tag_str = f" [cyan]#{', #'.join(final_tags)}[/cyan]" if final_tags else ""
             print(f"[green]✔ Note saved securely:[/green] {title}{tag_str}")
         except Exception as e:
@@ -251,11 +270,16 @@ def register_commands(app: typer.Typer):
             print("[dim]No changes made. Note closed.[/dim]")
 
     @app.command()
-    def ingest(txt_file: str, title: str, category: str = "study", tags: list[str] = None):
+    def ingest(
+        txt_file: str,
+        title: str,
+        category: str = typer.Option("study", "--category", "-c"),
+        tags: list[str] = typer.Option(None, "--tags", "-t"),
+    ):
         """Convert messy raw text into structured Markdown using AI."""
         try:
             with console.status(f"[bold magenta]Reading {txt_file} and querying AI...[/bold magenta]", spinner="bouncingBar"):
-                filepath, final_tags = ingest_raw_file(txt_file, title, category, tags)
+                filepath, final_tags = ingest_raw_file(txt_file, title, category, _split_csv_args(tags))
             tag_str = f" [cyan]#{', #'.join(final_tags)}[/cyan]" if final_tags else ""
             print(f"[green]✔ AI formatting complete:[/green] {title}{tag_str}")
             open_in_editor(filepath)
@@ -297,37 +321,43 @@ def register_commands(app: typer.Typer):
 
     @app.command()
     def log(text: list[str]):
-        """Smart log using Natural Language and AI."""
-        full_text = " ".join(text)
-        if not full_text:
+        """Smart log using Natural Language and AI (supports multi-event splitting)."""
+        full_text = "\n".join(text) if len(text) > 1 else (text[0] if text else "")
+        if not full_text.strip():
             print("[yellow]Please provide some text to log.[/yellow]")
             raise typer.Exit(code=1)
         try:
             with console.status("[bold cyan]🧠 Consulting AI to parse your log...[/bold cyan]", spinner="dots"):
-                category, value, final_tags = log_natural_event(full_text)
-            tag_str = f" [cyan]#{', #'.join(final_tags)}[/cyan]" if final_tags else ""
-            print(f"[green]✔ Smart Logged:[/green] {category} → {value}{tag_str}")
+                entries = log_natural_events(full_text)
+            for category, value, final_tags in entries:
+                tag_str = f" [cyan]#{', #'.join(final_tags)}[/cyan]" if final_tags else ""
+                print(f"[green]✔ Smart Logged:[/green] {category} → {value}{tag_str}")
         except Exception as e:
             print(f"[red]Error:[/red] {e}")
             raise typer.Exit(code=1)
 
     @app.command()
     def reflect(period: str = typer.Option("week", "--period", "-p", help="Time period to reflect on (week/month)")):
-        """AI generates a reflection note based on your recent timeline."""
+        """AI generates a reflection note backed by computed activity patterns."""
         try:
-            with console.status(f"[bold magenta]🧠 Analyzing your {period}'s timeline...[/bold magenta]", spinner="point"):
+            with console.status(f"[bold magenta]🧠 Analyzing your {period}'s timeline & patterns...[/bold magenta]", spinner="point"):
                 grouped_events = get_timeline(period)
                 if not grouped_events:
                     print(f"[yellow]No events found for the past {period}. Log more things![/yellow]")
                     return
 
+                patterns = compute_activity_patterns(period)
                 raw_log_text = ""
                 for date_str, events in grouped_events.items():
                     raw_log_text += f"\nDate: {date_str}\n"
                     for e in events:
                         raw_log_text += f"- {e[2]}: {e[3]} ({e[5]})\n"
 
-                reflection_md = generate_reflection(raw_log_text, period)
+                reflection_md = generate_reflection(
+                    raw_log_text,
+                    period,
+                    patterns_text=patterns["formatted_summary"],
+                )
 
                 title = f"{period.capitalize()}ly Reflection {datetime.datetime.now().strftime('%b %d')}"
                 filepath, _ = create_note(title, "reflection", ["review", "reflection"], reflection_md)
