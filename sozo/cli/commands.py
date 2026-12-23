@@ -1,25 +1,24 @@
-import typer
-import click
+import datetime
+from collections import defaultdict
 from pathlib import Path
-from datetime import datetime
+import click
+import typer
 from rich import print
+from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.prompt import Prompt
 from rich.table import Table
-from rich.markdown import Markdown
 
-from sozo.core.ai import *
-
-from sozo.core.kosmo import auto_schedule_tasks
-from sozo.core.runtime import VAULT_PATH
-from sozo.core.kosmo import start_kosmo
+from sozo.core.ai import generate_reflection
+from sozo.core.kosmo import auto_schedule_tasks, start_kosmo
+from sozo.core.runtime import VAULT_PATH, get_manual_path
 from sozo.core.services import (
     add_event, edit_event, list_events, remove_event, show_today,
     search_events, get_stats, export_to_md, search_vault,
     build_concept, get_file_history, get_timeline, create_note,
-    ingest_raw_file, build_knowledge_graph, log_natural_event
+    ingest_raw_file, build_knowledge_graph, log_natural_event,
+    get_standup_events,
 )
-
 from sozo.cli.utils import (
     display_events, display_stats, display_timeline,
     display_graph, display_dashboard, open_in_editor,
@@ -32,7 +31,7 @@ def _get_note_path(filename: str) -> Path:
     found = list(VAULT_PATH.rglob(f"*{filename}*.md"))
     if not found:
         print(f"[red]Could not find any note matching '{filename}'[/red]")
-        raise typer.Exit()
+        raise typer.Exit(code=1)
     return found[0]
 
 
@@ -43,18 +42,23 @@ def register_commands(app: typer.Typer):
         """Launch the messaging intake bridge for remote management."""
         if platform == "telegram":
             from sozo.core.bridge import start_bridge
-            start_bridge()
+            try:
+                start_bridge()
+            except Exception as e:
+                print(f"[red]Bridge Error:[/red] {e}")
+                raise typer.Exit(code=1)
         else:
             print(f"[yellow]Platform '{platform}' is not supported yet.[/yellow]")
+            raise typer.Exit(code=1)
 
     @app.command()
     def add(
-        category: str, 
-        value: list[str], 
-        at: str = None, 
-        remind: bool = False, 
-        tags: list[str] = None, 
-        files: list[str] = None, 
+        category: str,
+        value: list[str],
+        at: str = None,
+        remind: bool = False,
+        tags: list[str] = None,
+        files: list[str] = None,
         relates_to: int = None,
         duration: int = typer.Option(None, "--duration", "-d", help="Task duration in minutes"),
         deadline: str = typer.Option(None, "--deadline", help="Strict deadline for the task"),
@@ -64,25 +68,47 @@ def register_commands(app: typer.Typer):
         full_value = " ".join(value)
         try:
             final_tags = add_event(category, full_value, at, remind, tags, files, relates_to, duration, deadline, priority)
-            
+
             tag_str = f" [cyan]#{', #'.join(final_tags)}[/cyan]" if final_tags else ""
             file_str = f" 📎 [dim]{', '.join(files)}[/dim]" if files else ""
             rel_str = f" 🔗 [magenta]Linked to #{relates_to}[/magenta]" if relates_to else ""
             dur_str = f" ⏳ [yellow]{duration}m[/yellow]" if duration else ""
             pri_str = f" ⚡ [red]P{priority}[/red]" if priority != 2 else ""
-            
+
             print(f"[green]✔ Saved:[/green] {category} → {full_value}{tag_str}{file_str}{rel_str}{dur_str}{pri_str}")
         except Exception as e:
-            print(f"[red]Error:[/red] {e}")            
+            print(f"[red]Error:[/red] {e}")
+            raise typer.Exit(code=1)
 
     @app.command()
-    def edit(event_id: int, category: str = None, value: str = typer.Option(None, "--value", "-v"), tags: list[str] = None, files: list[str] = None):
+    def edit(
+        event_id: int,
+        category: str = None,
+        value: str = typer.Option(None, "--value", "-v"),
+        tags: list[str] = None,
+        files: list[str] = None,
+        relates_to: int = typer.Option(None, "--relates-to"),
+        duration: int = typer.Option(None, "--duration", "-d", help="Task duration in minutes"),
+        deadline: str = typer.Option(None, "--deadline", help="Strict deadline for the task"),
+        priority: int = typer.Option(None, "--priority", "-p", help="Priority: 1=High, 2=Medium, 3=Low"),
+    ):
         """Edit an existing event."""
         try:
-            edit_event(event_id, category, value, tags, files)
+            edit_event(
+                event_id,
+                category=category,
+                value=value,
+                tags=tags,
+                files=files,
+                relates_to=relates_to,
+                duration=duration,
+                deadline=deadline,
+                priority=priority,
+            )
             print(f"[green]✔ Event {event_id} updated successfully![/green]")
         except Exception as e:
             print(f"[red]Error:[/red] {e}")
+            raise typer.Exit(code=1)
 
     @app.command()
     def export(tag: str = None, out: str = typer.Option("timeline.md", "--out", "-o")):
@@ -92,6 +118,7 @@ def register_commands(app: typer.Typer):
             print(f"[green]✔ Exported timeline to {out}[/green]")
         except Exception as e:
             print(f"[red]Failed to export:[/red] {e}")
+            raise typer.Exit(code=1)
 
     @app.command(name="list")
     def list_cmd(date: str = None):
@@ -107,12 +134,12 @@ def register_commands(app: typer.Typer):
     def search(query: str):
         """Search the event database."""
         display_events(search_events(query), f"Search Results for '{query}'")
-        
+
     @app.command()
     def file(name: str):
         """See event history tied to a specific file."""
         display_events(get_file_history(name), f"History for '{name}'")
-        
+
     @app.command()
     def stats():
         """View activity statistics."""
@@ -136,7 +163,7 @@ def register_commands(app: typer.Typer):
         for filename, snippet in results.items():
             highlighted = snippet.replace(keyword, f"[bold green]{keyword}[/bold green]").replace(keyword.capitalize(), f"[bold green]{keyword.capitalize()}[/bold green]")
             print(Panel(f"[dim]...{highlighted}...[/dim]", title=f"[magenta]📄 {filename}[/magenta]", title_align="left"))
-            
+
     @app.command()
     def concept(keyword: str):
         """Unify notes, events, and projects under a single Concept Node."""
@@ -155,25 +182,21 @@ def register_commands(app: typer.Typer):
         display_dashboard(get_stats(), show_today(), get_timeline("week"))
 
     @app.command()
-    def standup():
-       """Show a placeholder until the standup feature is implemented."""
-       print("Standup command is not implemented yet.")
-    @app.command()
     def note(title: str = None, category: str = None, tags: list[str] = None):
         """Open a distraction-free notebook directly in the terminal."""
         print("[bold cyan]📝 Sōzō Notebook[/bold cyan]")
         if not title:
-            title = Prompt.ask("[bold yellow]What is the title of this note?[/bold yellow]") or f"Note {datetime.now().strftime('%Y-%m-%d %H:%M')}"
+            title = Prompt.ask("[bold yellow]What is the title of this note?[/bold yellow]") or f"Note {datetime.datetime.now().strftime('%Y-%m-%d %H:%M')}"
         if not category:
             category = Prompt.ask("[bold yellow]Category (e.g., journal, ideas, recipe)[/bold yellow]", default="journal")
         if not tags:
             raw_tags = Prompt.ask("[bold yellow]Tags (comma separated, or press Enter to skip)[/bold yellow]", default="")
-            tags = [t.strip() for t in raw_tags.split(",")] if raw_tags else []
-                
+            tags = [t.strip() for t in raw_tags.split(",") if t.strip()] if raw_tags else []
+
         print(f"\n[dim]Opening Editor for '{title}'...[/dim]")
         print("[cyan]Write your thoughts, save (Ctrl+S), and close the window to auto-save.[/cyan]")
         content = click.edit()
-        
+
         if content is None:
             print("[yellow]Note creation cancelled.[/yellow]")
             return
@@ -183,7 +206,8 @@ def register_commands(app: typer.Typer):
             print(f"[green]✔ Note saved securely:[/green] {title}{tag_str}")
         except Exception as e:
             print(f"[red]Error saving note:[/red] {e}")
-            
+            raise typer.Exit(code=1)
+
     @app.command(name="notes")
     def list_notes():
         """View a table of contents of all your notes."""
@@ -191,18 +215,18 @@ def register_commands(app: typer.Typer):
         table.add_column("Date Created", style="dim")
         table.add_column("Title", style="cyan")
         table.add_column("Folder/Category", style="magenta")
-        
+
         notes = list(VAULT_PATH.rglob("*.md"))
         if not notes:
             print("[yellow]Your notebook is currently empty. Try 'sozo note' to write something![/yellow]")
             return
-        for note in sorted(notes, reverse=True):
-            parts = note.stem.split("-", 1)
+        for note_path in sorted(notes, reverse=True):
+            parts = note_path.stem.split("-", 1)
             date_str = parts[0] if len(parts) > 1 else "Unknown"
-            title_str = parts[1].replace("-", " ").title() if len(parts) > 1 else note.stem
-            table.add_row(date_str, title_str, note.parent.name)
+            title_str = parts[1].replace("-", " ").title() if len(parts) > 1 else note_path.stem
+            table.add_row(date_str, title_str, note_path.parent.name)
         console.print(table)
-            
+
     @app.command()
     def read(filename: str = typer.Argument(..., help="Part of the note's title to read")):
         """Read a note directly in your terminal."""
@@ -211,7 +235,7 @@ def register_commands(app: typer.Typer):
             console.print(f"\n[dim]Reading: {filepath.name}[/dim]\n")
             console.print(Markdown(f.read()))
             print()
-    
+
     @app.command()
     def rewrite(filename: str = typer.Argument(..., help="Part of the filename to edit")):
         """Open an existing vault note to edit and update it."""
@@ -237,20 +261,19 @@ def register_commands(app: typer.Typer):
             open_in_editor(filepath)
         except Exception as e:
             print(f"[red]Failed to ingest file:[/red] {e}")
+            raise typer.Exit(code=1)
 
     @app.command()
     def graph(
-        export: bool = False, 
+        export: bool = False,
         lineage_id: int = typer.Option(None, "--lineage", "-l", help="Visualize event lineage for a specific ID")
     ):
         """Visualize the knowledge graph of your notes or the lineage of an event."""
         from rich.tree import Tree
         from sozo.core.repos import _run_query
-        
-        # 1. EVOLUTION/LINEAGE MODE
+
         if lineage_id:
             def build_tree(eid, tree):
-                # Fetch children that relate to this event
                 children = _run_query("SELECT id, category, value FROM events WHERE relates_to = ?", (eid,), fetch_all=True)
                 for cid, cat, val in children:
                     branch = tree.add(f"[green]#{cid}[/green] [magenta]{cat}[/magenta]: {val}")
@@ -259,27 +282,26 @@ def register_commands(app: typer.Typer):
             root = _run_query("SELECT category, value FROM events WHERE id = ?", (lineage_id,), fetch_one=True)
             if not root:
                 print(f"[red]Event {lineage_id} not found.[/red]")
-                return
-                
+                raise typer.Exit(code=1)
+
             tree = Tree(f"🪐 [bold blue]Lineage of #{lineage_id}[/bold blue] ({root[0]}: {root[1]})")
             build_tree(lineage_id, tree)
             console.print(tree)
             return
 
-        # 2. STANDARD KNOWLEDGE GRAPH MODE
         graph_data = build_knowledge_graph()
         if export:
             export_mermaid_graph(graph_data)
         else:
             display_graph(graph_data)
-        
+
     @app.command()
     def log(text: list[str]):
         """Smart log using Natural Language and AI."""
         full_text = " ".join(text)
         if not full_text:
             print("[yellow]Please provide some text to log.[/yellow]")
-            return
+            raise typer.Exit(code=1)
         try:
             with console.status("[bold cyan]🧠 Consulting AI to parse your log...[/bold cyan]", spinner="dots"):
                 category, value, final_tags = log_natural_event(full_text)
@@ -287,45 +309,37 @@ def register_commands(app: typer.Typer):
             print(f"[green]✔ Smart Logged:[/green] {category} → {value}{tag_str}")
         except Exception as e:
             print(f"[red]Error:[/red] {e}")
-            
-    
+            raise typer.Exit(code=1)
+
     @app.command()
     def reflect(period: str = typer.Option("week", "--period", "-p", help="Time period to reflect on (week/month)")):
         """AI generates a reflection note based on your recent timeline."""
-        from sozo.core.ai import generate_reflection
-        import datetime
-        events = get_timeline(period)
         try:
             with console.status(f"[bold magenta]🧠 Analyzing your {period}'s timeline...[/bold magenta]", spinner="point"):
-                # 1. Grab the timeline data
                 grouped_events = get_timeline(period)
                 if not grouped_events:
                     print(f"[yellow]No events found for the past {period}. Log more things![/yellow]")
                     return
-                
-                # 2. Format it into plain text for the AI
+
                 raw_log_text = ""
                 for date_str, events in grouped_events.items():
                     raw_log_text += f"\nDate: {date_str}\n"
                     for e in events:
-                        # category -> value #tags
                         raw_log_text += f"- {e[2]}: {e[3]} ({e[5]})\n"
-                
-                # 3. Generate the reflection
+
                 reflection_md = generate_reflection(raw_log_text, period)
-                
-                # 4. Save it securely to the vault
+
                 title = f"{period.capitalize()}ly Reflection {datetime.datetime.now().strftime('%b %d')}"
                 filepath, _ = create_note(title, "reflection", ["review", "reflection"], reflection_md)
-                
-            print(f"[green]✔ Reflection generated and saved to vault![/green]")
-            
-            # Ask if they want to read it right now
+
+            print("[green]✔ Reflection generated and saved to vault![/green]")
+
             if typer.confirm("Do you want to read your reflection now?"):
                 open_in_editor(filepath)
-                
+
         except Exception as e:
             print(f"[red]Error generating reflection:[/red] {e}")
+            raise typer.Exit(code=1)
 
     @app.command()
     def kosmo():
@@ -335,29 +349,29 @@ def register_commands(app: typer.Typer):
     @app.command()
     def manual():
         """Open the full manual in your text editor."""
-        manual_path = Path(__file__).resolve().parent.parent.parent / "MANUAL.md"
-        if not manual_path.exists():
+        manual_path = get_manual_path()
+        if not manual_path:
             print("[red]MANUAL.md not found![/red]")
-            return
+            raise typer.Exit(code=1)
         print("[green]Opening MANUAL.md...[/green]")
         open_in_editor(manual_path)
-
-    
 
     @app.command()
     def standup(date: str = typer.Option(None, "--date", "-d", help="Date for standup (defaults to yesterday)")):
         """Generate a standup summary from logged events/commits."""
-        from collections import defaultdict
-        from sozo.core.services import get_standup_events
-        
-        events = get_standup_events(date)
+        try:
+            events = get_standup_events(date)
+        except Exception as e:
+            print(f"[red]Error:[/red] {e}")
+            raise typer.Exit(code=1)
 
         if not events:
             print("[yellow]No events found for that day.[/yellow]")
             return
 
         grouped = defaultdict(list)
-        for _, _, category, value, _, tags, _, _ in events:
+        for e in events:
+            category, value, tags = e[2], e[3], e[5]
             primary_tag = tags.split(",")[0].strip() if tags else category
             grouped[primary_tag].append(value)
 
@@ -366,32 +380,26 @@ def register_commands(app: typer.Typer):
             print(f"[bold green]{project_or_tag}[/bold green] ({len(items)}):")
             for item in items:
                 print(f"  • {item}")
-    
+
     @app.command()
     def schedule():
         """Run the AI Constraint Engine to slot tasks into working hours."""
-        import datetime
         try:
             with console.status("[bold cyan]⚙️ Running Sōzō Constraint Engine...[/bold cyan]", spinner="bouncingBar"):
                 results = auto_schedule_tasks()
-            
+
             if not results:
                 print("[green]✔ Schedule is already fully optimized. No pending tasks found.[/green]")
                 return
-                
+
             print("\n[bold cyan]📅 Sōzō Timetable Generated[/bold cyan]\n")
-            
+
             for value, start_iso, warning in results:
-                # Format the ISO time to something readable like "May 24 @ 09:00 AM"
                 dt = datetime.datetime.fromisoformat(start_iso)
                 time_str = dt.strftime('%b %d @ %I:%M %p')
-                
-                # Highlight if it breaches the deadline
                 warn_str = " [red]⚠️ DEADLINE RISK[/red]" if warning else ""
-                
                 print(f"  [dim][{time_str}][/dim] [green]Slot Assigned:[/green] {value}{warn_str}")
-                
+
         except Exception as e:
             print(f"[red]Scheduler Error:[/red] {e}")
-
-    
+            raise typer.Exit(code=1)
