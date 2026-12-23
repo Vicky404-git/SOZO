@@ -68,7 +68,7 @@ def auto_schedule_tasks() -> list:
         """SELECT id, value, duration, deadline, priority
            FROM events
            WHERE duration IS NOT NULL AND scheduled_start IS NULL
-           ORDER BY priority ASC""",
+           ORDER BY priority ASC, id ASC""",
         fetch_all=True
     )
 
@@ -77,7 +77,6 @@ def auto_schedule_tasks() -> list:
 
     now = datetime.datetime.now()
 
-    # Start from end of last scheduled block, or right now
     last_scheduled = _run_query(
         """SELECT scheduled_start, duration FROM events
            WHERE scheduled_start >= ?
@@ -93,18 +92,21 @@ def auto_schedule_tasks() -> list:
         current_slot = now
 
     current_slot = _get_next_valid_time(current_slot)
+    max_workday_minutes = (END_HOUR - START_HOUR) * 60
 
     results = []
 
     for task in pending:
         task_id, value, duration, deadline_str, priority = task
 
-        # If task bleeds past END_HOUR, push to next morning
+        day_end = current_slot.replace(hour=END_HOUR, minute=0, second=0, microsecond=0)
         end_slot = current_slot + datetime.timedelta(minutes=duration)
-        if end_slot.hour >= END_HOUR:
-            current_slot = _get_next_valid_time(
-                current_slot.replace(hour=END_HOUR, minute=0, second=0, microsecond=0)
-            )
+
+        # Push to next morning if task overflows END_HOUR or rolls past midnight
+        if duration <= max_workday_minutes and end_slot > day_end:
+            current_slot = _get_next_valid_time(day_end)
+        elif duration > max_workday_minutes and current_slot.hour > START_HOUR:
+            current_slot = _get_next_valid_time(day_end)
 
         start_iso = current_slot.isoformat()
 
@@ -114,7 +116,6 @@ def auto_schedule_tasks() -> list:
             commit=True
         )
 
-        # Check if task will breach its deadline
         warning = False
         if deadline_str:
             try:

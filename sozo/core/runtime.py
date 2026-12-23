@@ -9,18 +9,18 @@ from dotenv import load_dotenv
 # =========================================================
 
 SOZO_DIR = Path.home() / ".sozo"
-
 DB_PATH = SOZO_DIR / "sozo.db"
-
 VAULT_PATH = SOZO_DIR / "vault"
-
-ENV_PATH = Path(__file__).resolve().parent.parent.parent / ".env"
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+ENV_PATH = REPO_ROOT / ".env"
 
 # =========================================================
 # ENV
 # =========================================================
 
-load_dotenv(ENV_PATH)
+for candidate_env in (SOZO_DIR / ".env", Path.cwd() / ".env", ENV_PATH):
+    if candidate_env.exists():
+        load_dotenv(candidate_env, override=False)
 
 # =========================================================
 # HELPERS
@@ -28,3 +28,10 @@ load_dotenv(ENV_PATH)
 
 def get_groq_api_key():
     return os.getenv("GROQ_API_KEY")
+
+
+def get_manual_path() -> Path | None:
+    for candidate in (SOZO_DIR / "MANUAL.md", Path.cwd() / "MANUAL.md", REPO_ROOT / "MANUAL.md"):
+        if candidate.exists():
+            return candidate
+    return None
