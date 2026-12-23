@@ -29,6 +29,7 @@ def isolated_sozo(tmp_path, monkeypatch):
     monkeypatch.setattr(services, "VAULT_PATH", vault_path)
     monkeypatch.setattr(commands, "VAULT_PATH", vault_path)
     monkeypatch.setattr(services, "detect_project", lambda: None)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
 
     database.initialize_database()
     return tmp_path
@@ -118,7 +119,7 @@ def test_pattern_detection_and_mocked_ai_commands():
 
     assert len(fetch_all_events()) == 4
 
-    with patch("sozo.core.ai.generate_reflection", return_value="## Weekly Review\nGreat momentum."):
+    with patch("sozo.cli.commands.generate_reflection", return_value="## Weekly Review\nGreat momentum."):
         ref_res = runner.invoke(app, ["reflect", "--period", "week"], input="n\n")
         assert ref_res.exit_code == 0
 
