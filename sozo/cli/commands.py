@@ -342,7 +342,31 @@ def register_commands(app: typer.Typer):
         print("[green]Opening MANUAL.md...[/green]")
         open_in_editor(manual_path)
 
+    
 
+    @app.command()
+    def standup(date: str = typer.Option(None, "--date", "-d", help="Date for standup (defaults to yesterday)")):
+        """Generate a standup summary from logged events/commits."""
+        from collections import defaultdict
+        from sozo.core.services import get_standup_events
+        
+        events = get_standup_events(date)
+
+        if not events:
+            print("[yellow]No events found for that day.[/yellow]")
+            return
+
+        grouped = defaultdict(list)
+        for _, _, category, value, _, tags, _, _ in events:
+            primary_tag = tags.split(",")[0].strip() if tags else category
+            grouped[primary_tag].append(value)
+
+        print("\n[bold cyan]📋 Standup Summary[/bold cyan]\n")
+        for project_or_tag, items in grouped.items():
+            print(f"[bold green]{project_or_tag}[/bold green] ({len(items)}):")
+            for item in items:
+                print(f"  • {item}")
+    
     @app.command()
     def schedule():
         """Run the AI Constraint Engine to slot tasks into working hours."""
