@@ -6,19 +6,13 @@ from rich.markdown import Markdown
 
 from sozo.cli.utils import console
 from sozo.core.services import detect_project, add_event
-
-# ----------------------------------------------------
-# IMPORT FROM THE NEW DEV SERVICES
-# ----------------------------------------------------
 from sozo.core.dev_services import (
     execute_auto_commit,
-    execute_release, 
-    undo_release, 
+    execute_release,
+    undo_release,
     sync_documentation
 )
-# ================================================
-# DEVELOPER HELPERS
-# ================================================
+
 
 def _log_git_action(message: str):
     """Helper to detect projects and log git commands."""
@@ -29,15 +23,8 @@ def _log_git_action(message: str):
     add_event("programming", message, tags=tags)
 
 
-# ================================================
-# DEVELOPER COMMANDS REGISTRY
-# ================================================
-
 def register_dev_commands(app: typer.Typer):
 
-    # ------------------------------------------------
-    # AUTO COMMIT
-    # ------------------------------------------------
     @app.command()
     def commit(msg: str = typer.Option(None, "--msg", "-m")):
         """AI tool to automatically summarize and commit changes."""
@@ -51,10 +38,8 @@ def register_dev_commands(app: typer.Typer):
             print("[blue]✔ Logged to Sōzō timeline.[/blue]")
         except Exception as e:
             print(f"[red]Error:[/red] {e}")
-            
-    # ------------------------------------------------
-    # SMART PUSH
-    # ------------------------------------------------
+            raise typer.Exit(code=1)
+
     @app.command()
     def push():
         """Smart git push with branch confirmation."""
@@ -63,11 +48,11 @@ def register_dev_commands(app: typer.Typer):
             current_branch = result.stdout.strip() or "master"
         except Exception:
             print("[red]Error: Not inside a valid git repository.[/red]")
-            return
+            raise typer.Exit(code=1)
 
         is_default = current_branch in ["main", "master"]
         prompt_msg = f"Push to {current_branch} right?" if is_default else f"Push to current branch '{current_branch}'?"
-        
+
         if typer.confirm(prompt_msg, default=True):
             target_branch = current_branch
         else:
@@ -75,16 +60,14 @@ def register_dev_commands(app: typer.Typer):
 
         print(f"\n[dim]Executing: git push origin {target_branch}[/dim]")
         push_result = subprocess.run(["git", "push", "origin", target_branch])
-        
+
         if push_result.returncode == 0:
             _log_git_action(f"Git Push: origin {target_branch}")
             print("[blue]✔ Push logged to Sōzō timeline.[/blue]")
         else:
             print("[red]✖ Git push failed. Check your remote and permissions.[/red]")
+            raise typer.Exit(code=1)
 
-    # ------------------------------------------------
-    # RELEASE
-    # ------------------------------------------------
     @app.command()
     def release(version: str = typer.Argument(..., help="Version number (e.g., v1.0.0)")):
         """Generate AI release notes, tag the repo, and push."""
@@ -100,10 +83,8 @@ def register_dev_commands(app: typer.Typer):
             print("\n[dim]✔ Action logged to Sōzō timeline.[/dim]")
         except Exception as e:
             print(f"[red]Error:[/red] {e}")
-            
-    # ------------------------------------------------
-    # UNDO RELEASE
-    # ------------------------------------------------
+            raise typer.Exit(code=1)
+
     @app.command()
     def unrelease(version: str = typer.Argument(..., help="Version number to undo (e.g., v0.3.0)")):
         """Undo a release: delete local/remote tags and scrub Sōzō logs."""
@@ -118,39 +99,36 @@ def register_dev_commands(app: typer.Typer):
             print("[dim]✔ Event removed from Sōzō timeline.[/dim]")
         except Exception as e:
             print(f"[red]Error:[/red] {e}")
+            raise typer.Exit(code=1)
 
-    # ------------------------------------------------
-    # PASS THROUGH GIT
-    # ------------------------------------------------
     @app.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
     def git(ctx: typer.Context):
         """Pass commands straight to git while logging them to Sōzō."""
         if not ctx.args:
             print("[yellow]Please provide git commands.[/yellow]")
-            return
+            raise typer.Exit(code=1)
 
         command_str = " ".join(ctx.args)
         print(f"[dim]Running: git {command_str}[/dim]")
-        
+
         result = subprocess.run(["git"] + list(ctx.args))
         if result.returncode == 0:
             _log_git_action(f"Git Execute: git {command_str}")
             print("[blue]✔ Action logged to Sōzō[/blue]")
-            
-    # ------------------------------------------------
-    # AUTO DOCS
-    # ------------------------------------------------
+        else:
+            raise typer.Exit(code=result.returncode)
+
     @app.command()
     def docs(sync: bool = typer.Option(False, "--sync", "-s", help="Auto-update markdown docs using AI")):
         """AI tool to auto-write and sync project documentation."""
         if not sync:
             print("[yellow]Use 'sozo docs --sync' to auto-update your documentation files based on current code.[/yellow]")
             return
-            
+
         try:
             with console.status("[bold magenta]🤖 AI is reading your code and rewriting docs...[/bold magenta]", spinner="point"):
                 updated = sync_documentation()
-                
+
             if updated:
                 print(f"[green]✔ Successfully updated:[/green] {', '.join(updated)}")
                 print("[blue]✔ Action logged to Sōzō timeline.[/blue]")
@@ -158,3 +136,4 @@ def register_dev_commands(app: typer.Typer):
                 print("[yellow]No documentation files found to update.[/yellow]")
         except Exception as e:
             print(f"[red]Error syncing docs:[/red] {e}")
+            raise typer.Exit(code=1)

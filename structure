@@ -1,33 +1,40 @@
 SOZO/
 │
+├── .github/
+│   └── workflows/
+│       └── ci.yml
 ├── README.md
 ├── MANUAL.md
 ├── EXAMPLE.md
+├── LICENSE
 ├── .gitignore
-├── requirements.txt
-├── setup.py
+├── .python-version
+├── pyproject.toml
+├── uv.lock
+├── test.py
 ├── .env                # (not committed)
 │
-├── sozo/
-│   │
-│   ├── **init**.py
-│   │
-│   ├── main.py
-│   │
-│   ├── cli/
-│   │   ├── **init**.py
-│   │   ├── app.py
-│   │   ├── commands.py
-│   │   └── utils.py
-│   │
-│   ├── core/
-│   │   ├── **init**.py
-│   │   ├── config.py
-│   │   ├── database.py
-│   │   ├── repos.py
-│   │   ├── services.py
-│   │   ├── kosmo.py
-│   │   └── ai.py
-│   │
-│   
+├── tests/
+│   └── test_sozo.py
 │
+└── sozo/
+    ├── __init__.py
+    ├── main.py
+    │
+    ├── cli/
+    │   ├── __init__.py
+    │   ├── app.py
+    │   ├── commands.py
+    │   ├── devs.py
+    │   └── utils.py
+    │
+    └── core/
+        ├── __init__.py
+        ├── ai.py
+        ├── bridge.py
+        ├── database.py
+        ├── dev_services.py
+        ├── kosmo.py
+        ├── repos.py
+        ├── runtime.py
+        └── services.py

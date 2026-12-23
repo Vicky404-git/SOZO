@@ -1,425 +1,134 @@
-# 🌌 Sōzō — Thought → Structure
+# Sōzō — Thought → Structure
 
-> A local-first CLI system for turning raw thoughts, actions, and ideas into structured knowledge.
+> A local-first CLI system for capturing meaningful events, connecting ideas, and building a searchable timeline of work and thought.
 
-![Python](https://img.shields.io/badge/python-3.9+-blue.svg)
-![License](https://img.shields.io/badge/license-MIT-green)
-![CLI](https://img.shields.io/badge/interface-CLI-grey)
-![AI Powered](https://img.shields.io/badge/AI-Groq-orange)
-![Local First](https://img.shields.io/badge/data-local--first-brightgreen)
+[![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
+[![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![Interface](https://img.shields.io/badge/interface-CLI-grey.svg)]()
 
----
+Sōzō (創造) is about turning raw activity and thoughts into structure. It is built around a simple idea: **capture what matters as events, then make those events useful through search, timelines, notes, and relationships.**
 
-# 🧠 What is Sōzō?
+Sōzō is not intended to be another page-based productivity suite. Its primary interface is the terminal, and its data is stored locally.
 
-Sōzō (創造) means:
+## What it does
 
-> creation  
-> imagination  
-> bringing ideas into reality
+- **Event timeline** — record actions with categories, timestamps, tags, file references, and links to related events.
+- **Natural-language logging** — use an AI model to turn a sentence into a structured event.
+- **Markdown vault** — create, read, edit, search, and connect notes with `[[wikilinks]]`.
+- **Knowledge tools** — search notes, explore concepts, inspect note links, and view event lineage.
+- **Task scheduling** — assign durations, priorities, and deadlines, then generate a schedule.
+- **Kosmo reminders** — watch for due reminders and scheduled tasks.
+- **Developer workflows** — generate commit messages, commit staged changes, push, and create Git tags/releases.
+- **Exports and reviews** — export the event timeline to Markdown and generate AI reflections.
 
-Sōzō is not:
-- a productivity app
-- a task manager
-- a notes app
-- a self-improvement tracker
+## Quick start
 
-Most software stores information.
+### Requirements
 
-Sōzō structures thought.
+- Python 3.10 or newer
+- Git for the developer Git commands
+- A Groq API key for AI-powered commands
 
----
-
-# 🌘 Core Philosophy
-
-> Thoughts are chaotic.  
-> Clarity must be created.
-
-Sōzō helps you:
-- capture meaningful actions
-- preserve important thoughts
-- connect ideas together
-- build a searchable memory system
-
-Instead of managing pages and folders,
-you build a living timeline of:
-- work
-- learning
-- ideas
-- projects
-- reflections
-
-Think of it like:
-
-> Git for your thinking.
-
----
-
-# ⚡ Core Systems
-
-## 🧾 Event System
-
-Everything becomes an event.
-
-```
-sozo add programming "built markdown parser"
-```
-
-
-Over time:
-
-```text
-events → timeline → patterns → insight
-```
-
----
-
-## 🧠 Vault System
-
-Create distraction-free notes directly from terminal.
-
-```
-sozo note "AI Council Idea"
-```
-
-Notes are:
-
-* stored locally
-* markdown-based
-* YAML powered
-* Obsidian compatible
-
----
-
-## 🌌 Concept Engine
-
-```
-sozo concept ai
-```
-
-Unifies:
-
-* notes
-* events
-* related ideas
-
-Into a single concept node.
-
----
-
-## 🔍 Brain Search
-
-```
-sozo brain "vector database"
-```
-
-Search your entire vault instantly.
-
----
-
-## 🌐 Knowledge Graph
-
-```
-sozo graph
-```
-
-
-Visualize relationships between thoughts.
-
-Export Mermaid graph:
-
-```
-sozo graph --export
-```
-
----
-
-## 🤖 AI Assistance
-
-AI in Sōzō is assistive — not central.
-
-It helps:
-
-* structure raw notes
-* parse natural language
-* clean messy thoughts
-* transform text into readable markdown
-
----
-
-# 🚀 Features
-
-## Smart Logging
-
-```
-sozo log "studied transformers for 2 hours"
-```
-
-AI extracts:
-
-* category
-* action
-* tags
-
----
-
-## Timeline View
-
-```
-sozo timeline
-sozo timeline week
-```
-
-Filter:
-
-```
-sozo timeline month --tag ai
-```
-
----
-
-## Dashboard
-
-```
-sozo dash
-```
-
-Shows:
-
-* activity stats
-* today's actions
-* timeline preview
-
----
-
-## Notes
-
-### Create
-
-```
-sozo note "Startup Ideas"
-```
-
-### Read
-
-```
-sozo read startup
-```
-
-### Rewrite
-
-```
-sozo rewrite startup
-```
-
-### List Notes
-
-```
-sozo notes
-```
-
----
-
-## AI Ingestion
-
-Convert raw text into structured markdown.
-
-```
-sozo ingest raw.txt "Clean Notes"
-```
-
----
-
-## File History
+### Install from source
 
 ```bash
-sozo file services.py
-```
-
----
-
-## Export Timeline
-
-```
-sozo export -o timeline.md
-```
-
----
-
-## Reminder Engine — Kosmo
-
-```
-sozo kosmo
-```
-
-Background event reminder system.
-
----
-
-# 🧩 Example Workflow
-
-Morning:
-
-```
-sozo log "went for a run"
-```
-
-Afternoon:
-
-```
-sozo note "Research Ideas"
-```
-
-Night:
-
-```
-sozo timeline week
-```
-
-Over time,
-Sōzō becomes:
-
-* your memory
-* your second brain
-* your idea archive
-* your reflection system
-
----
-
-# 🛠 Installation
-
-## Clone Repository
-
-```
 git clone https://github.com/Vicky404-git/SOZO.git
 cd SOZO
+
+python -m venv .venv
+source .venv/bin/activate       # Windows: .venv\Scripts\activate
+
+python -m pip install -e .
 ```
 
----
+If the repository provides a `requirements.txt` and you prefer installing from it, use `python -m pip install -r requirements.txt` before installing the project.
 
-## Create Virtual Environment
+### Configure AI
 
-```
-python -m venv sozoenv
-```
-
-Linux/macOS:
-
-```
-source sozoenv/bin/activate
-```
-
-Windows:
-
-```
-sozoenv\Scripts\activate
-```
-
----
-
-## Install Dependencies
-
-```
-pip install -r requirements.txt
-pip install -e .
-```
-
----
-
-# 🔑 AI Setup
-
-Create `.env` in root directory:
+Set `GROQ_API_KEY` in the `.env` file at the repository root:
 
 ```env
-GROQ_API_KEY=your_api_key
+GROQ_API_KEY=your_groq_api_key
 ```
 
-Required for:
+Core event storage, browsing, editing, searching, and Markdown export use the local database and do not require an AI request. AI-powered features such as `log`, `ingest`, `reflect`, automatic commit messages, release notes, and documentation sync require a working Groq API key.
 
-* `sozo log`
-* `sozo ingest`
+### First commands
 
----
+```bash
+sozo add learning "Started studying operating systems" -t systems
+sozo list
+sozo timeline week
+sozo search operating
+sozo stats
+```
 
-# 🏗 Architecture
+## Documentation
+
+| Guide | Audience | Contents |
+|---|---|---|
+| [Normal user manual](docs/normal/MANUAL.md) | Everyday users | Events, notes, search, scheduling, reminders, exports |
+| [Normal examples](docs/normal/EXAMPLES.md) | Everyday users | Practical day-to-day workflows |
+| [Developer manual](docs/devs/MANUAL.md) | Contributors and developers | Architecture, Git commands, releases, tests, AI and docs sync |
+| [Developer examples](docs/devs/EXAMPLES.md) | Contributors and developers | Example development and release workflows |
+
+## Where data lives
+
+Sōzō stores its application data under:
 
 ```text
-CLI
- ↓
+~/.sozo/
+├── sozo.db
+└── vault/
+```
+
+- `sozo.db` is the SQLite event database.
+- `vault/` contains Markdown notes, grouped into subfolders based on tags.
+- The Groq key is read from the repository-root `.env` file by the current implementation.
+
+Back up `~/.sozo/` before making manual changes to the database or vault.
+
+## Project architecture
+
+```text
+CLI (Typer)
+   │
+   ▼
 Commands
- ↓
-Services
- ↓
-Repository Layer
- ↓
-SQLite Database
+   │
+   ▼
+Core services ───── AI integration (Groq)
+   │
+   ▼
+Repositories
+   │
+   ▼
+SQLite database
+
+Markdown vault ─── local files under ~/.sozo/vault/
+Kosmo ──────────── reminder and scheduling loop
+Git workflows ──── subprocess calls to the local Git executable
 ```
 
-Local-first by design.
+The core workflow is local-first. AI is an optional capability layered on top of local data; it is not the storage layer.
 
-No cloud dependency.
+## Current implementation notes
 
-Your data stays yours.
+- The package currently declares Python `>=3.10`.
+- The CLI entry point is `sozo`.
+- The current AI integration uses Groq.
+- `sozo docs --sync` currently targets the root `README.md`; it does not sync every manual or example file.
+- The Telegram bridge command exists in the current source, but it is an optional/adjacent workflow and may require its Telegram dependency and configuration.
 
----
+## Contributing
 
-# 🗄 Database
+Start with the [developer manual](docs/devs/MANUAL.md). Before submitting a change:
 
-SQLite table: `events`
+1. Run the test suite.
+2. Exercise the affected CLI command with `sozo <command> --help`.
+3. Check that local data remains readable and existing workflows still work.
+4. Update the relevant user or developer documentation.
 
-Tracks:
+## License
 
-* timestamps
-* categories
-* tags
-* linked files
-* relations
-
----
-
-# 🗺 Roadmap
-
-## Sōzō v2
-
-Planned systems:
-
-* Idea Refinery Engine
-* Thought Structuring AI
-* Semantic Search
-* Pattern Detection
-* Idea Evolution Tracking
-* Reflection Layer
-
----
-
-# 🌒 Ecosystem
-
-Sōzō is focused on:
-
-> thought + structure + memory
-
-Developer tooling is being moved into a separate experimental project:
-
----
-
-# 👤 Author
-
-**Vicky404**
-
-GitHub:
-[https://github.com/Vicky404-git](https://github.com/Vicky404-git)
-
----
-
-# 🌌 Final Thought
-
-You do not need to remember everything.
-
-You only need a system
-that helps you reconnect the dots later.
-
-Sōzō exists for that.
-
-```
-```
-
+MIT. See [LICENSE](LICENSE).

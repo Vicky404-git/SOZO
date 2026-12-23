@@ -1,7 +1,16 @@
 import json
+import os
+import re
 import time
 from groq import Groq
 from sozo.core.runtime import get_groq_api_key
+
+DEFAULT_MODEL = os.getenv("SOZO_MODEL", "qwen/qwen3.8-27b")
+
+
+def _strip_thinking(text: str) -> str:
+    return re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
+
 
 # ---------- Core Client ----------
 
@@ -9,12 +18,12 @@ def _client():
     api_key = get_groq_api_key()
     if not api_key:
         raise ValueError(
-            "GROQ_API_KEY missing. Add it to .env or use sozo commit."
+            "GROQ_API_KEY missing. Add it to .env or use sozo commit --msg."
         )
     return Groq(api_key=api_key)
 
 
-def _ai(prompt: str, *, model="qwen/qwen3.8-27b", temp=0.3, tokens=1000, fmt=None):
+def _ai(prompt: str, *, model: str = DEFAULT_MODEL, temp: float = 0.3, tokens: int = 1000, fmt=None) -> str:
     """Generic LLM executor."""
     kwargs = {
         "messages": [{"role": "user", "content": prompt}],
@@ -22,14 +31,17 @@ def _ai(prompt: str, *, model="qwen/qwen3.8-27b", temp=0.3, tokens=1000, fmt=Non
         "temperature": temp,
         "max_tokens": tokens,
     }
-    
-    # Safely attach the JSON formatter only if requested
+
+    if "qwen3" in model.lower():
+        kwargs["reasoning_effort"] = "none"
+
     if fmt:
         kwargs["response_format"] = fmt
-        
+
     try:
         res = _client().chat.completions.create(**kwargs)
-        return res.choices[0].message.content.strip()
+        content = res.choices[0].message.content or ""
+        return _strip_thinking(content)
     except Exception as e:
         raise RuntimeError(f"AI call failed: {e}")
 
@@ -100,20 +112,46 @@ Diff:
 Output ONLY the commit message.
 """
 
-    return _ai(prompt, model="qwen/qwen3.8-27b", tokens=50)
+    return _ai(prompt, tokens=60)
 
 
-# ---------- Natural Language Event Parser ----------
+# ---------- Natural Language Event Parser (Multi-Event) ----------
+def _validate_event_item(item: dict) -> dict:
+    if not isinstance(item, dict):
+        raise ValueError("AI returned a non-object event entry.")
 
-def parse_natural_language_event(text: str) -> dict:
+    category = item.get("category")
+    value = item.get("value")
+    tags = item.get("tags", [])
+
+    if not isinstance(category, str) or not category.strip():
+        raise ValueError("AI returned an invalid or empty event category.")
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("AI returned an empty event description.")
+    if not isinstance(tags, list) or any(not isinstance(t, str) for t in tags):
+        raise ValueError("AI returned invalid tags (expected list of strings).")
+
+    return {
+        "category": category.strip().lower(),
+        "value": value.strip(),
+        "tags": [t.strip() for t in tags if t.strip()],
+    }
+
+
+def parse_natural_language_events(text: str) -> list[dict]:
     prompt = f"""
-Extract structured JSON from this text.
+Extract structured JSON for one or more distinct events from this text.
+If the text describes multiple separate actions, split them into separate objects in the "events" list.
 
-Format:
+Return valid JSON in this exact format:
 {{
-  "category": "single word",
-  "value": "past tense summary",
-  "tags": ["tag1","tag2"]
+  "events": [
+    {{
+      "category": "single lowercase word",
+      "value": "concise past tense summary",
+      "tags": ["tag1", "tag2"]
+    }}
+  ]
 }}
 
 Text: "{text}"
@@ -125,7 +163,23 @@ Text: "{text}"
         fmt={"type": "json_object"},
     )
 
-    return json.loads(result)
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", result.strip())
+    try:
+        data = json.loads(cleaned)
+    except json.JSONDecodeError as exc:
+        raise ValueError("AI returned invalid JSON.") from exc
+
+    if not isinstance(data, dict):
+        raise ValueError("AI response must be a JSON object.")
+
+    raw_events = data.get("events")
+    if not isinstance(raw_events, list) or not raw_events:
+        raise ValueError("AI returned no structured events.")
+
+    return [_validate_event_item(item) for item in raw_events]
+
+def parse_natural_language_event(text: str) -> dict:
+    return parse_natural_language_events(text)[0]
 
 
 # ---------- Documentation Updater ----------
@@ -151,12 +205,11 @@ Current {name}:
 
     return _ai(
         prompt,
-        model="qwen/qwen3.6-27b",
         temp=0.1,
         tokens=3500,
     )
-    
-    
+
+
 # ---------- Release Notes Generator ----------
 
 def generate_release_notes(commits: str, version: str) -> str:
@@ -175,24 +228,26 @@ Commits:
 """
     return _ai(prompt, tokens=1000)
 
+
 # ---------- Reflection Layer ----------
 
-def generate_reflection(events_text: str, period: str = "week") -> str:
+def generate_reflection(events_text: str, period: str = "week", patterns_text: str = "") -> str:
+    analytics_block = f"\nComputed Activity Metrics:\n{patterns_text}\n" if patterns_text else ""
     prompt = f"""
-    You are Sōzō's Reflection Engine. 
-    Analyze the user's raw event logs from the past {period}.
-    
-    Write a concise, insightful Markdown summary of their activity.
-    Include:
-    1. A short executive summary of their week.
-    2. 🏆 Key achievements or focuses.
-    3. 🔍 Patterns detected (e.g., "You spent a lot of time on X").
-    4. 💡 A thoughtful suggestion for next week.
-    
-    Output ONLY valid Markdown. No conversational filler.
-    
-    Logs:
-    {events_text}
-    """
-    
+You are Sōzō's Reflection Engine.
+Analyze the user's event logs and computed activity metrics from the past {period}.
+
+Write a concise, insightful Markdown summary of their activity.
+Include:
+1. A short executive summary of their {period}.
+2. 🏆 Key achievements or focuses.
+3. 🔍 Patterns detected (ground your insights in the computed metrics: streaks, peak hours, dominant categories/tags).
+4. 💡 A thoughtful, concrete suggestion for next {period}.
+
+Output ONLY valid Markdown. No conversational filler.
+{analytics_block}
+Logs:
+{events_text}
+"""
+
     return _ai(prompt, tokens=2000)
