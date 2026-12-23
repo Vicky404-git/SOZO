@@ -163,9 +163,29 @@ def register_commands(app: typer.Typer):
     @app.command()
     def delete(event_id: int):
         """Delete an event from the timeline."""
-        remove_event(event_id)
-        print(f"[red]✔ Event {event_id} deleted.[/red]")
+        try:
+            remove_event(event_id)
+            print(f"[red]✔ Event {event_id} deleted.[/red]")
+        except Exception as e:
+            print(f"[red]Error:[/red] {e}")
+            raise typer.Exit(code=1)
 
+    @app.command()
+    def backup(out: str = typer.Option(None, "--out", "-o", help="Custom SQLite backup path")):
+        """Create a consistent SQLite backup of your Sōzō database."""
+        from sozo.core.database import backup_database
+        from sozo.core.runtime import SOZO_DIR
+
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        dest = Path(out) if out else (SOZO_DIR / "backups" / f"sozo-{stamp}.db")
+        try:
+            saved = backup_database(dest)
+            print(f"[green]✔ Database backed up to:[/green] {saved}")
+        except Exception as e:
+            print(f"[red]Backup failed:[/red] {e}")
+            raise typer.Exit(code=1)
+
+        
     @app.command()
     def brain(keyword: str):
         """Full-text search inside your Markdown vault notes."""

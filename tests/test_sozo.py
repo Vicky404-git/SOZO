@@ -204,3 +204,63 @@ def test_undo_release_exact_version_match():
     assert "Released version v1.0" not in remaining
     assert "Released version v1.0.1" in remaining
 
+    
+def test_parent_delete_sets_child_relates_to_null_and_missing_delete_fails():
+    runner.invoke(app, ["add", "project", "Parent Epic"])
+    runner.invoke(app, ["add", "programming", "Child Task", "--relates-to", "1"])
+
+    del_res = runner.invoke(app, ["delete", "1"])
+    assert del_res.exit_code == 0
+
+    child = fetch_event_by_id(2)
+    assert child is not None
+    assert child[7] is None
+
+    missing_res = runner.invoke(app, ["delete", "9999"])
+    assert missing_res.exit_code != 0
+
+
+def test_backup_command_creates_valid_sqlite_copy(isolated_sozo):
+    runner.invoke(app, ["add", "work", "Important milestone"])
+    backup_file = isolated_sozo / "manual-backup.db"
+
+    res = runner.invoke(app, ["backup", "--out", str(backup_file)])
+    assert res.exit_code == 0
+    assert backup_file.exists()
+
+    import sqlite3
+    with sqlite3.connect(backup_file) as conn:
+        rows = conn.execute("SELECT value FROM events").fetchall()
+    assert rows == [("Important milestone",)]
+
+
+def test_malformed_ai_payload_rejected_without_db_writes():
+    bad_payloads = [
+        '{"events": [{"category": null, "value": "", "tags": "bad"}]}',
+        "not json at all",
+        '{"events": []}',
+    ]
+    for raw in bad_payloads:
+        with patch("sozo.core.ai._ai", return_value=raw):
+            res = runner.invoke(app, ["log", "some raw text"])
+            assert res.exit_code != 0
+
+    assert fetch_all_events() == []
+
+
+def test_kosmo_does_not_mark_reminded_when_delivery_fails():
+    from sozo.core.kosmo import KosmoEngine
+
+    past = (datetime.datetime.now() - datetime.timedelta(minutes=5)).isoformat()
+    insert_event(past, "work", "Due alert", past, 1, "", "", None, None, None, 2, None)
+
+    engine = KosmoEngine()
+    with patch.object(engine, "send_nudge", return_value=False):
+        engine.check_due_events()
+
+    assert database.get_connection().execute("SELECT reminded FROM events WHERE id = 1").fetchone()[0] == 0
+
+    with patch.object(engine, "send_nudge", return_value=True):
+        engine.check_due_events()
+
+    assert database.get_connection().execute("SELECT reminded FROM events WHERE id = 1").fetchone()[0] == 1
