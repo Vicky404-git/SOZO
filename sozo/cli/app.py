@@ -34,7 +34,7 @@ def update_sozo():
         subprocess.run(["git", "pull"], cwd=repo_dir, check=True)
         print("[dim]Syncing dependencies...[/dim]")
         subprocess.run(
-            [sys.executable, "-m", "pip", "install", "-r", "requirements.txt"], 
+            [sys.executable, "-m", "pip", "install", "requirements.txt","-e", "."], 
             cwd=repo_dir, check=True
         )
         print("\n[green]✔ Sōzō is now up to date![/green]")

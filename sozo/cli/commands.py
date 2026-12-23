@@ -27,8 +27,9 @@ from sozo.cli.utils import (
 
 
 def _get_note_path(filename: str) -> Path:
-    """Helper to find a note in the vault safely."""
-    found = list(VAULT_PATH.rglob(f"*{filename}*.md"))
+    """Helper to find a note in the vault safely (case-insensitive)."""
+    needle = filename.lower()
+    found = sorted(p for p in VAULT_PATH.rglob("*.md") if needle in p.name.lower())
     if not found:
         print(f"[red]Could not find any note matching '{filename}'[/red]")
         raise typer.Exit(code=1)
@@ -50,8 +51,8 @@ def register_commands(app: typer.Typer):
     def bridge(platform: str = "telegram"):
         """Launch the messaging intake bridge for remote management."""
         if platform == "telegram":
-            from sozo.core.bridge import start_bridge
             try:
+                from sozo.core.bridge import start_bridge
                 start_bridge()
             except Exception as e:
                 print(f"[red]Bridge Error:[/red] {e}")
@@ -185,7 +186,9 @@ def register_commands(app: typer.Typer):
         display_concept(keyword, data)
 
     @app.command()
-    def timeline(period: str = "week", tag: str = None):
+    def timeline(period: str = typer.Argument("week", help="Time period (week/month)"),
+        tag: str = typer.Option(None, "--tag", "-t", help="Filter by tag"),):
+
         """View chronological timeline of events."""
         title_suffix = f" (#{tag})" if tag else ""
         display_timeline(get_timeline(period, tag), f"{period.capitalize()} Timeline{title_suffix}")

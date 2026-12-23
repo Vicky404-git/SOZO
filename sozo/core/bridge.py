@@ -49,7 +49,8 @@ async def handle_read(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("Please provide a note name to read. \nUsage: /read projects")
         return
 
-    found = list(VAULT_PATH.rglob(f"*{query}*.md"))
+    needle = query.lower()
+    found = sorted(p for p in VAULT_PATH.rglob("*.md") if needle in p.name.lower())
     if not found:
         await update.message.reply_text(f"✖ Could not find any note matching '{query}'.")
         return
