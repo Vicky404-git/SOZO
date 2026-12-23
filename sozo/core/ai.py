@@ -5,7 +5,7 @@ import time
 from groq import Groq
 from sozo.core.runtime import get_groq_api_key
 
-DEFAULT_MODEL = os.getenv("SOZO_MODEL", "qwen/qwen3.8-27b")
+DEFAULT_MODEL = os.getenv("SOZO_MODEL", "qwen/qwen3-32b")
 
 
 def _strip_thinking(text: str) -> str:
@@ -115,17 +115,22 @@ Output ONLY the commit message.
     return _ai(prompt, tokens=60)
 
 
-# ---------- Natural Language Event Parser ----------
+# ---------- Natural Language Event Parser (Multi-Event) ----------
 
-def parse_natural_language_event(text: str) -> dict:
+def parse_natural_language_events(text: str) -> list[dict]:
     prompt = f"""
-Extract structured JSON from this text.
+Extract one or more distinct structured events from this text.
+If the text describes multiple separate actions, split them into separate objects in the "events" list.
 
 Format:
 {{
-  "category": "single word",
-  "value": "past tense summary",
-  "tags": ["tag1","tag2"]
+  "events": [
+    {{
+      "category": "single lowercase word",
+      "value": "concise past tense summary",
+      "tags": ["tag1", "tag2"]
+    }}
+  ]
 }}
 
 Text: "{text}"
@@ -138,7 +143,17 @@ Text: "{text}"
     )
 
     cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", result.strip())
-    return json.loads(cleaned)
+    data = json.loads(cleaned)
+
+    if isinstance(data, dict) and isinstance(data.get("events"), list) and data["events"]:
+        return data["events"]
+    if isinstance(data, dict) and "value" in data:
+        return [data]
+    return [{"category": "log", "value": text, "tags": []}]
+
+
+def parse_natural_language_event(text: str) -> dict:
+    return parse_natural_language_events(text)[0]
 
 
 # ---------- Documentation Updater ----------
@@ -190,20 +205,21 @@ Commits:
 
 # ---------- Reflection Layer ----------
 
-def generate_reflection(events_text: str, period: str = "week") -> str:
+def generate_reflection(events_text: str, period: str = "week", patterns_text: str = "") -> str:
+    analytics_block = f"\nComputed Activity Metrics:\n{patterns_text}\n" if patterns_text else ""
     prompt = f"""
 You are Sōzō's Reflection Engine.
-Analyze the user's raw event logs from the past {period}.
+Analyze the user's event logs and computed activity metrics from the past {period}.
 
 Write a concise, insightful Markdown summary of their activity.
 Include:
 1. A short executive summary of their {period}.
 2. 🏆 Key achievements or focuses.
-3. 🔍 Patterns detected (e.g., "You spent a lot of time on X").
-4. 💡 A thoughtful suggestion for next {period}.
+3. 🔍 Patterns detected (ground your insights in the computed metrics: streaks, peak hours, dominant categories/tags).
+4. 💡 A thoughtful, concrete suggestion for next {period}.
 
 Output ONLY valid Markdown. No conversational filler.
-
+{analytics_block}
 Logs:
 {events_text}
 """

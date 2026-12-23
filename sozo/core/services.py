@@ -1,7 +1,7 @@
 import re
 from pathlib import Path
 from datetime import datetime, timedelta
-from collections import defaultdict
+from collections import Counter, defaultdict
 from sozo.core.runtime import VAULT_PATH
 import dateparser
 
@@ -64,16 +64,25 @@ def add_event(category, value, at=None, remind=False, tags=None, files=None, rel
     return tags_list
 
 
+def log_natural_events(text: str) -> list[tuple[str, str, list[str]]]:
+    from sozo.core.ai import parse_natural_language_events
+    parsed_items = parse_natural_language_events(text)
+
+    saved = []
+    for item in parsed_items:
+        category = str(item.get("category", "log")).lower().strip() or "log"
+        value = str(item.get("value", text)).strip() or text
+        tags = item.get("tags", [])
+        if not isinstance(tags, list):
+            tags = []
+        final_tags = add_event(category, value, tags=tags)
+        saved.append((category, value, final_tags))
+
+    return saved
+
+
 def log_natural_event(text: str):
-    from sozo.core.ai import parse_natural_language_event
-    parsed_data = parse_natural_language_event(text)
-
-    category = parsed_data.get("category", "log").lower()
-    value = parsed_data.get("value", text)
-    tags = parsed_data.get("tags", [])
-
-    final_tags = add_event(category, value, tags=tags)
-    return category, value, final_tags
+    return log_natural_events(text)[0]
 
 
 def edit_event(
@@ -168,7 +177,7 @@ def export_to_md(tag=None, filename="timeline.md"):
 
 
 # --------------------------------------------------
-# TIMELINE
+# TIMELINE & PATTERN DETECTION
 # --------------------------------------------------
 
 def get_timeline(period="week", tag=None):
@@ -182,9 +191,149 @@ def get_timeline(period="week", tag=None):
     return grouped
 
 
+def _time_bucket(hour: int) -> str:
+    if 6 <= hour < 12:
+        return "Morning (06:00-11:59)"
+    if 12 <= hour < 17:
+        return "Afternoon (12:00-16:59)"
+    if 17 <= hour < 22:
+        return "Evening (17:00-21:59)"
+    return "Night (22:00-05:59)"
+
+
+def compute_activity_patterns(period: str = "week") -> dict:
+    """Compute streaks, category distribution, peak hours, and top tags from SQLite."""
+    now = datetime.now()
+    days = 30 if period == "month" else 7
+    start_date = (now - timedelta(days=days)).date().isoformat()
+    events = fetch_events_in_range(start_date, now.date().isoformat())
+
+    if not events:
+        return {
+            "total_events": 0,
+            "active_days": 0,
+            "longest_streak": 0,
+            "top_categories": [],
+            "top_tags": [],
+            "peak_bucket": None,
+            "busiest_weekday": None,
+            "formatted_summary": "No logged events in this window.",
+        }
+
+    category_counts = Counter()
+    tag_counts = Counter()
+    bucket_counts = Counter()
+    weekday_counts = Counter()
+    active_dates = set()
+
+    for e in events:
+        ts = datetime.fromisoformat(e[1])
+        active_dates.add(ts.date())
+        category_counts[e[2]] += 1
+        bucket_counts[_time_bucket(ts.hour)] += 1
+        weekday_counts[ts.strftime("%A")] += 1
+        if e[5]:
+            for t in e[5].split(","):
+                clean = t.strip()
+                if clean:
+                    tag_counts[clean] += 1
+
+    sorted_dates = sorted(active_dates)
+    longest_streak = 1
+    current_streak = 1
+    for prev, curr in zip(sorted_dates, sorted_dates[1:]):
+        if (curr - prev).days == 1:
+            current_streak += 1
+            longest_streak = max(longest_streak, current_streak)
+        else:
+            current_streak = 1
+
+    total = len(events)
+    top_categories = category_counts.most_common(5)
+    top_tags = tag_counts.most_common(5)
+    peak_bucket, peak_bucket_count = bucket_counts.most_common(1)[0]
+    busiest_weekday, busiest_day_count = weekday_counts.most_common(1)[0]
+
+    cat_line = ", ".join(f"{c} ({n}, {round(n * 100 / total)}%)" for c, n in top_categories)
+    tag_line = ", ".join(f"#{t} ({n})" for t, n in top_tags) if top_tags else "none"
+
+    summary = "\n".join([
+        f"- Total events: {total} across {len(active_dates)} active days (longest streak: {longest_streak}d)",
+        f"- Top categories: {cat_line}",
+        f"- Top tags: {tag_line}",
+        f"- Peak productivity window: {peak_bucket} ({peak_bucket_count} events)",
+        f"- Busiest day of week: {busiest_weekday} ({busiest_day_count} events)",
+    ])
+
+    return {
+        "total_events": total,
+        "active_days": len(active_dates),
+        "longest_streak": longest_streak,
+        "top_categories": top_categories,
+        "top_tags": top_tags,
+        "peak_bucket": peak_bucket,
+        "busiest_weekday": busiest_weekday,
+        "formatted_summary": summary,
+    }
+
+
 # --------------------------------------------------
 # VAULT HELPERS (SECOND BRAIN)
 # --------------------------------------------------
+
+def _collect_existing_note_titles(exclude_stem: str) -> list[str]:
+    if not VAULT_PATH.exists():
+        return []
+
+    titles = {}
+    for filepath in VAULT_PATH.rglob("*.md"):
+        if filepath.stem == exclude_stem:
+            continue
+        title = None
+        try:
+            with open(filepath, "r", encoding="utf-8") as f:
+                for line in f.readlines()[:10]:
+                    if line.startswith("title:"):
+                        title = line.split(":", 1)[1].strip().strip('"').strip("'")
+                        break
+        except Exception:
+            pass
+
+        if not title:
+            parts = filepath.stem.split("-", 1)
+            slug = parts[1] if len(parts) == 2 and parts[0].isdigit() else filepath.stem
+            title = slug.replace("-", " ").title()
+
+        if len(title) >= 4:
+            titles[title.lower()] = title
+
+    return sorted(titles.values(), key=len, reverse=True)
+
+
+def _auto_link_content(content: str, exclude_stem: str) -> str:
+    """Wrap first mention of existing vault note titles in [[wikilinks]]."""
+    titles = _collect_existing_note_titles(exclude_stem)
+    if not titles or not content:
+        return content
+
+    # Split out existing [[...]] links and inline `...` code spans so they aren't altered
+    protected_pattern = re.compile(r"(\[\[.*?\]\]|`[^`]+`)")
+
+    for title in titles:
+        word_pattern = re.compile(rf"(?<!\w)({re.escape(title)})(?!\w)", re.IGNORECASE)
+        segments = protected_pattern.split(content)
+        replaced = False
+        for i in range(0, len(segments), 2):
+            new_seg, count = word_pattern.subn(f"[[{title}]]", segments[i], count=1)
+            if count:
+                segments[i] = new_seg
+                replaced = True
+                break
+        if replaced:
+            content = "".join(segments)
+
+    return content
+
 
 def _save_to_vault(title, category, tags, content, action_desc):
     tags_list = [t.strip() for t in tags if t.strip()] if tags else []
@@ -200,6 +349,8 @@ def _save_to_vault(title, category, tags, content, action_desc):
     filename = f"{datetime.now().strftime('%Y%m%d')}-{safe_title}.md"
     filepath = vault_path / filename
 
+    linked_content = _auto_link_content(content, filepath.stem)
+
     yaml_tags = "[" + ", ".join(f'"{t}"' for t in tags_list) + "]" if tags_list else "[]"
     iso_date = datetime.now().strftime('%Y-%m-%d %H:%M')
 
@@ -212,7 +363,7 @@ tags: {yaml_tags}
 
 # {title}
 
-{content}"""
+{linked_content}"""
 
     with open(filepath, "w", encoding="utf-8") as f:
         f.write(yaml_frontmatter)
