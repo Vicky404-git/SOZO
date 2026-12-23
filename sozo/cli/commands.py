@@ -402,7 +402,9 @@ def register_commands(app: typer.Typer):
     @app.command()
     def manual():
         """Open the full manual in your text editor."""
-        manual_path = get_manual_path()
+        manual_path = (
+            Path(__file__).resolve().parent.parent.parent
+            / "docs" / "normal" / "MANUAL.md")
         if not manual_path:
             print("[red]MANUAL.md not found![/red]")
             raise typer.Exit(code=1)
