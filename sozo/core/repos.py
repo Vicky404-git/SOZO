@@ -51,9 +51,6 @@ def fetch_category_stats():
     return _run_query("SELECT category, COUNT(*) as count FROM events GROUP BY category ORDER BY count DESC", fetch_all=True)
 
 
-def delete_event(event_id):
-    _run_query("DELETE FROM events WHERE id = ?", (event_id,), commit=True)
-
 
 def fetch_events_in_range(start_date, end_date, tag=None):
     if tag:
@@ -88,16 +85,6 @@ def fetch_event_by_id(event_id):
         fetch_one=True
     )
 
-
-def update_event(event_id, category, value, tags, files, relates_to=None, duration=None, deadline=None, priority=2):
-    _run_query(
-        """UPDATE events
-           SET category = ?, value = ?, tags = ?, files = ?,
-               relates_to = ?, duration = ?, deadline = ?, priority = ?
-           WHERE id = ?""",
-        (category, value, tags, files, relates_to, duration, deadline, priority, event_id),
-        commit=True
-    )
 
 def insert_events_batch(rows: list[tuple]):
     """Insert multiple event tuples atomically in a single transaction."""
