@@ -148,7 +148,7 @@ Return valid JSON in this exact format:
   "events": [
     {{
       "category": "single lowercase word",
-      "value": "concise past tense summary",
+      "value": "concise pa tense summary",
       "tags": ["tag1", "tag2"]
     }}
   ]
@@ -172,12 +172,15 @@ Text: "{text}"
     if not isinstance(data, dict):
         raise ValueError("AI response must be a JSON object.")
 
-    raw_events = data.get("events")
-    if not isinstance(raw_events, list) or not raw_events:
-        raise ValueError("AI returned no structured events.")
+    if "events" in data:
+        raw_events = data["events"]
+        if not isinstance(raw_events, list) or not raw_events:
+            raise ValueError("AI returned no structured events.")
+        return [_validate_event_item(item) for item in raw_events]
 
-    return [_validate_event_item(item) for item in raw_events]
+    return [_validate_event_item(data)]
 
+    
 def parse_natural_language_event(text: str) -> dict:
     return parse_natural_language_events(text)[0]
 
