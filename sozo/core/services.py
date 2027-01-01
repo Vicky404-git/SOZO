@@ -478,3 +478,24 @@ def get_standup_events(target_date: str | None = None):
     else:
         day = (datetime.now() - timedelta(days=1)).date().isoformat()
     return fetch_events_by_date(day)
+
+
+# --------------------------------------------------
+# VAULT & CONCEPT RE-EXPORTS
+# --------------------------------------------------
+
+from sozo.core.vault import (  # noqa: E402, F401
+    build_concept,
+    build_knowledge_graph,
+    create_note,
+    ingest_raw_file,
+    search_vault,
+)
+
+
+def get_standup_events(target_date: str | None = None):
+    if target_date:
+        day = parse_datetime(target_date).date().isoformat()
+    else:
+        day = (datetime.now() - timedelta(days=1)).date().isoformat()
+    return fetch_events_by_date(day)
