@@ -32,3 +32,4 @@ Thumbs.db
 !README.md
 !MANUAL.md
 !EXAMPLE.md
+!docs/**/*.md

@@ -26,7 +26,7 @@ def parse_datetime(input_str):
 
 
 # --------------------------------------------------
-# PROJECT DETECTION
+# PROJECT & TAG HELPERS
 # --------------------------------------------------
 
 def detect_project():
@@ -40,6 +40,15 @@ def detect_project():
     return None
 
 
+def _normalize_tags(tags=None, include_project: bool = True) -> list[str]:
+    tags_list = [t.strip() for t in tags if t.strip()] if tags else []
+    if include_project:
+        project = detect_project()
+        if project and project not in tags_list:
+            tags_list.append(project)
+    return tags_list
+
+
 # --------------------------------------------------
 # EVENT MANAGEMENT
 # --------------------------------------------------
@@ -47,12 +56,7 @@ def detect_project():
 def add_event(category, value, at=None, remind=False, tags=None, files=None, relates_to=None, duration=None, deadline=None, priority=2):
     event_time = parse_datetime(at)
     now = datetime.now()
-    tags_list = [t.strip() for t in tags if t.strip()] if tags else []
-
-    project = detect_project()
-    if project and project not in tags_list:
-        tags_list.append(project)
-
+    tags_list = _normalize_tags(tags)
     tags_str = ",".join(tags_list)
     files_str = ",".join(files) if files else ""
 
@@ -70,16 +74,13 @@ def log_natural_events(text: str) -> list[tuple[str, str, list[str]]]:
 
     parsed_items = parse_natural_language_events(text)
     now_iso = datetime.now().isoformat()
-    project = detect_project()
 
     rows = []
     saved = []
     for item in parsed_items:
         category = item["category"]
         value = item["value"]
-        tags_list = list(item["tags"])
-        if project and project not in tags_list:
-            tags_list.append(project)
+        tags_list = _normalize_tags(item["tags"])
         rows.append((now_iso, category, value, now_iso, 0, ",".join(tags_list), "", None, None, None, 2, None))
         saved.append((category, value, tags_list))
 
@@ -108,7 +109,7 @@ def edit_event(
 
     new_cat = category if category is not None else row[2]
     new_val = value if value is not None else row[3]
-    new_tags = ",".join(t.strip() for t in tags if t.strip()) if tags is not None else row[5]
+    new_tags = ",".join(_normalize_tags(tags, include_project=False)) if tags is not None else row[5]
     new_files = ",".join(files) if files is not None else row[6]
     new_relates = relates_to if relates_to is not None else row[7]
     new_duration = duration if duration is not None else row[8]
@@ -322,7 +323,6 @@ def _auto_link_content(content: str, exclude_stem: str) -> str:
     if not titles or not content:
         return content
 
-    # Split out existing [[...]] links and inline `...` code spans so they aren't altered
     protected_pattern = re.compile(r"(\[\[.*?\]\]|`[^`]+`)")
 
     for title in titles:
@@ -342,10 +342,7 @@ def _auto_link_content(content: str, exclude_stem: str) -> str:
 
 
 def _save_to_vault(title, category, tags, content, action_desc):
-    tags_list = [t.strip() for t in tags if t.strip()] if tags else []
-    project = detect_project()
-    if project and project not in tags_list:
-        tags_list.append(project)
+    tags_list = _normalize_tags(tags)
 
     subfolder = tags_list[0] if tags_list else "general"
     vault_path = VAULT_PATH / subfolder
