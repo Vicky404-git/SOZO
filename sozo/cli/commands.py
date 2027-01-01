@@ -535,3 +535,12 @@ def register_commands(app: typer.Typer):
         except Exception as e:
             print(f"[red]Error:[/red] {e}")
             raise typer.Exit(code=1)
+
+    @app.command()
+    def sync(quiet: bool = typer.Option(False, "--quiet", "-q", help="Run silently in background")):
+        """Two-way sync of local DB and vault with ~/.sozo/sync-repo."""
+        from sozo.core.sync import sync_cloud
+
+        ok, msg = sync_cloud(quiet=quiet)
+        if not quiet:
+            print(f"[green]{msg}[/green]" if ok else f"[yellow]{msg}[/yellow]")

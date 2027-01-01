@@ -2,7 +2,6 @@ import re
 from pathlib import Path
 from datetime import datetime, timedelta
 from collections import Counter, defaultdict
-from sozo.core.runtime import VAULT_PATH
 import dateparser
 
 from sozo.core.repos import (
@@ -10,7 +9,14 @@ from sozo.core.repos import (
     search_events_in_db, fetch_category_stats, delete_event,
     fetch_events_in_range, fetch_file_history, fetch_event_by_id, update_event
 )
-
+from sozo.core.vault import (  # noqa: F401
+    build_concept,
+    build_knowledge_graph,
+    create_note,
+    ingest_raw_file,
+    search_vault,
+)
+from sozo.core.runtime import VAULT_PATH  # noqa: F401
 
 # --------------------------------------------------
 # DATETIME HELPERS
@@ -282,215 +288,6 @@ def compute_activity_patterns(period: str = "week") -> dict:
         "busiest_weekday": busiest_weekday,
         "formatted_summary": summary,
     }
-
-
-# --------------------------------------------------
-# VAULT HELPERS (SECOND BRAIN)
-# --------------------------------------------------
-
-def _collect_existing_note_titles(exclude_stem: str) -> list[str]:
-    if not VAULT_PATH.exists():
-        return []
-
-    titles = {}
-    for filepath in VAULT_PATH.rglob("*.md"):
-        if filepath.stem == exclude_stem:
-            continue
-        title = None
-        try:
-            with open(filepath, "r", encoding="utf-8") as f:
-                for line in f.readlines()[:10]:
-                    if line.startswith("title:"):
-                        title = line.split(":", 1)[1].strip().strip('"').strip("'")
-                        break
-        except Exception:
-            pass
-
-        if not title:
-            parts = filepath.stem.split("-", 1)
-            slug = parts[1] if len(parts) == 2 and parts[0].isdigit() else filepath.stem
-            title = slug.replace("-", " ").title()
-
-        if len(title) >= 4:
-            titles[title.lower()] = title
-
-    return sorted(titles.values(), key=len, reverse=True)
-
-
-def _auto_link_content(content: str, exclude_stem: str) -> str:
-    """Wrap first mention of existing vault note titles in [[wikilinks]]."""
-    titles = _collect_existing_note_titles(exclude_stem)
-    if not titles or not content:
-        return content
-
-    protected_pattern = re.compile(r"(\[\[.*?\]\]|`[^`]+`)")
-
-    for title in titles:
-        word_pattern = re.compile(rf"(?<!\w)({re.escape(title)})(?!\w)", re.IGNORECASE)
-        segments = protected_pattern.split(content)
-        replaced = False
-        for i in range(0, len(segments), 2):
-            new_seg, count = word_pattern.subn(f"[[{title}]]", segments[i], count=1)
-            if count:
-                segments[i] = new_seg
-                replaced = True
-                break
-        if replaced:
-            content = "".join(segments)
-
-    return content
-
-
-def _save_to_vault(title, category, tags, content, action_desc):
-    tags_list = _normalize_tags(tags)
-
-    subfolder = tags_list[0] if tags_list else "general"
-    vault_path = VAULT_PATH / subfolder
-    vault_path.mkdir(parents=True, exist_ok=True)
-
-    safe_title = re.sub(r"[^a-zA-Z0-9]+", "-", title.lower()).strip("-") or "note"
-    filename = f"{datetime.now().strftime('%Y%m%d')}-{safe_title}.md"
-    filepath = vault_path / filename
-
-    linked_content = _auto_link_content(content, filepath.stem)
-
-    yaml_tags = "[" + ", ".join(f'"{t}"' for t in tags_list) + "]" if tags_list else "[]"
-    iso_date = datetime.now().strftime('%Y-%m-%d %H:%M')
-
-    yaml_frontmatter = f"""---
-title: "{title}"
-date: {iso_date}
-category: {category}
-tags: {yaml_tags}
----
-
-# {title}
-
-{linked_content}"""
-
-    with open(filepath, "w", encoding="utf-8") as f:
-        f.write(yaml_frontmatter)
-
-    insert_event(
-        datetime.now().isoformat(), category, f"{action_desc}: {title}",
-        datetime.now().isoformat(), 0, ",".join(tags_list), f"vault/{subfolder}/{filename}", None,
-        None, None, 2, None
-    )
-    return filepath, tags_list
-
-
-def search_vault(keyword: str) -> dict:
-    if not VAULT_PATH.exists():
-        return {}
-
-    results = {}
-    keyword = keyword.lower()
-
-    for filepath in VAULT_PATH.rglob("*.md"):
-        try:
-            with open(filepath, "r", encoding="utf-8") as f:
-                content = f.read()
-                if keyword in content.lower():
-                    lines = content.split('\n')
-                    snippet = ""
-                    for line in lines:
-                        if keyword in line.lower():
-                            snippet = line.strip()
-                            break
-                    results[filepath.name] = snippet
-        except Exception:
-            continue
-
-    return results
-
-
-# --------------------------------------------------
-# NOTE CREATION
-# --------------------------------------------------
-
-def create_note(title: str, category: str, tags: list[str] = None, content: str = ""):
-    return _save_to_vault(title, category, tags, content, "Created note")
-
-
-def ingest_raw_file(txt_filepath: str, title: str, category: str, tags: list = None):
-    from sozo.core.ai import format_notes_to_markdown
-    path = Path(txt_filepath)
-
-    if not path.exists():
-        raise FileNotFoundError(f"Could not find the file: {txt_filepath}")
-
-    with open(path, "r", encoding="utf-8") as f:
-        raw_text = f.read()
-
-    formatted_md = format_notes_to_markdown(raw_text)
-    return _save_to_vault(title, category, tags, formatted_md, "AI Ingested")
-
-
-# --------------------------------------------------
-# KNOWLEDGE GRAPH
-# --------------------------------------------------
-
-def build_knowledge_graph():
-    if not VAULT_PATH.exists():
-        return {}
-
-    graph = {}
-    link_pattern = re.compile(r"\[\[(.*?)\]\]")
-
-    for filepath in VAULT_PATH.rglob("*.md"):
-        try:
-            with open(filepath, "r", encoding="utf-8") as f:
-                content = f.read()
-                links = link_pattern.findall(content)
-                graph[filepath.stem] = links
-        except Exception:
-            continue
-
-    return graph
-
-
-# --------------------------------------------------
-# CONCEPT ENGINE
-# --------------------------------------------------
-
-def build_concept(keyword: str) -> dict:
-    events = search_events_in_db(keyword)
-    notes = search_vault(keyword)
-
-    concept_data = {
-        "projects": [],
-        "events": [],
-        "notes": list(notes.keys())
-    }
-
-    for e in events:
-        if e[2].lower() == "project":
-            concept_data["projects"].append(e)
-        else:
-            concept_data["events"].append(e)
-
-    return concept_data
-
-
-def get_standup_events(target_date: str | None = None):
-    if target_date:
-        day = parse_datetime(target_date).date().isoformat()
-    else:
-        day = (datetime.now() - timedelta(days=1)).date().isoformat()
-    return fetch_events_by_date(day)
-
-
-# --------------------------------------------------
-# VAULT & CONCEPT RE-EXPORTS
-# --------------------------------------------------
-
-from sozo.core.vault import (  # noqa: E402, F401
-    build_concept,
-    build_knowledge_graph,
-    create_note,
-    ingest_raw_file,
-    search_vault,
-)
 
 
 def get_standup_events(target_date: str | None = None):
