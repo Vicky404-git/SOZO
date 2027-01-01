@@ -16,7 +16,7 @@ from sozo.core.vault import (  # noqa: F401
     ingest_raw_file,
     search_vault,
 )
-
+from sozo.core.runtime import VAULT_PATH  # noqa: F401
 
 # --------------------------------------------------
 # DATETIME HELPERS
