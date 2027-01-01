@@ -11,7 +11,7 @@ from rich.table import Table
 
 from sozo.core.ai import generate_reflection
 from sozo.core.kosmo import auto_schedule_tasks, start_kosmo
-from sozo.core.runtime import VAULT_PATH, get_manual_path
+from sozo.core.runtime import VAULT_PATH
 from sozo.core.services import (
     add_event, edit_event, list_events, remove_event, show_today,
     search_events, get_stats, export_to_md, search_vault,
@@ -185,7 +185,6 @@ def register_commands(app: typer.Typer):
             print(f"[red]Backup failed:[/red] {e}")
             raise typer.Exit(code=1)
 
-        
     @app.command()
     def brain(keyword: str):
         """Full-text search inside your Markdown vault notes."""
@@ -206,9 +205,10 @@ def register_commands(app: typer.Typer):
         display_concept(keyword, data)
 
     @app.command()
-    def timeline(period: str = typer.Argument("week", help="Time period (week/month)"),
-        tag: str = typer.Option(None, "--tag", "-t", help="Filter by tag"),):
-
+    def timeline(
+        period: str = typer.Argument("week", help="Time period (week/month)"),
+        tag: str = typer.Option(None, "--tag", "-t", help="Filter by tag"),
+    ):
         """View chronological timeline of events."""
         title_suffix = f" (#{tag})" if tag else ""
         display_timeline(get_timeline(period, tag), f"{period.capitalize()} Timeline{title_suffix}")
@@ -216,7 +216,16 @@ def register_commands(app: typer.Typer):
     @app.command()
     def dash():
         """Open your personal command center dashboard."""
-        display_dashboard(get_stats(), show_today(), get_timeline("week"))
+        from sozo.core.plans import get_plan_items
+        from sozo.core.repos import fetch_reminders
+
+        display_dashboard(
+            get_stats(),
+            show_today(),
+            get_timeline("week"),
+            fetch_reminders()[:5],
+            get_plan_items("week"),
+        )
 
     @app.command()
     def note(
@@ -313,7 +322,7 @@ def register_commands(app: typer.Typer):
     @app.command()
     def graph(
         export: bool = False,
-        lineage_id: int = typer.Option(None, "--lineage", "-l", help="Visualize event lineage for a specific ID")
+        lineage_id: int = typer.Option(None, "--lineage", "-l", help="Visualize event lineage for a specific ID"),
     ):
         """Visualize the knowledge graph of your notes or the lineage of an event."""
         from rich.tree import Tree
@@ -404,8 +413,9 @@ def register_commands(app: typer.Typer):
         """Open the full manual in your text editor."""
         manual_path = (
             Path(__file__).resolve().parent.parent.parent
-            / "docs" / "normal" / "MANUAL.md")
-        if not manual_path:
+            / "docs" / "normal" / "MANUAL.md"
+        )
+        if not manual_path.exists():
             print("[red]MANUAL.md not found![/red]")
             raise typer.Exit(code=1)
         print("[green]Opening MANUAL.md...[/green]")
@@ -457,4 +467,71 @@ def register_commands(app: typer.Typer):
 
         except Exception as e:
             print(f"[red]Scheduler Error:[/red] {e}")
+            raise typer.Exit(code=1)
+
+    @app.command()
+    def remind(
+        title: str = typer.Argument(None, help="Reminder text (omit to list all reminders)"),
+        on: str = typer.Option(None, "--on", "--in", help="When due (e.g. 'in 3 days', 'tomorrow 9am', '2027-01-10')"),
+        every: str = typer.Option(None, "--every", "-e", help="Recurring: daily, weekly, monthly, or mon,wed,fri"),
+        category: str = typer.Option("personal", "--category", "-c"),
+    ):
+        """Set a one-time (auto-deleting) or recurring reminder, or list active ones."""
+        from sozo.core.kosmo import create_reminder
+        from sozo.core.repos import fetch_reminders
+        from sozo.core.services import parse_datetime
+
+        if not title:
+            rows = fetch_reminders()
+            if not rows:
+                print("[dim]No active reminders.[/dim]")
+                return
+            for rid, rtitle, rcat, rkind, rdue, rrec, _ in rows:
+                tag = f"🔁 {rrec}" if rkind == "recurring" else "1x auto-del"
+                print(f"  [cyan]#{rid}[/cyan] [{rdue}] [magenta]{rcat}[/magenta] → {rtitle} [dim]({tag})[/dim]")
+            return
+
+        due_dt = parse_datetime(on) if on else (datetime.datetime.now() + datetime.timedelta(hours=1))
+        create_reminder(title, due_dt, category=category, recurrence=every)
+        mode = f"recurring ({every})" if every else "once (auto-deletes)"
+        print(f"[green]✔ Reminder set ({mode}):[/green] {title} @ {due_dt.strftime('%Y-%m-%d %H:%M')}")
+
+    @app.command()
+    def ack(reminder_id: int):
+        """Complete a reminder (deletes one-time, bumps recurring)."""
+        from sozo.core.kosmo import ack_reminder
+        try:
+            print(f"[green]✔ {ack_reminder(reminder_id)}[/green]")
+        except Exception as e:
+            print(f"[red]Error:[/red] {e}")
+            raise typer.Exit(code=1)
+
+    @app.command()
+    def plan(
+        scope: str = typer.Argument("week", help="'week' or 'month'"),
+        title: str = typer.Argument(None, help="Goal to add (omit to view current plans)"),
+        done: int = typer.Option(None, "--done", "-d", help="Mark a plan ID as completed"),
+        category: str = typer.Option("personal", "--category", "-c"),
+    ):
+        """Manage your 1-week and 1-month focus goals."""
+        from sozo.core.plans import add_plan_item, get_plan_items, complete_plan_item
+        try:
+            if done is not None:
+                complete_plan_item(done)
+                print(f"[green]✔ Plan #{done} marked done.[/green]")
+                return
+            if title:
+                add_plan_item(scope, title, category)
+                print(f"[green]✔ Added to {scope} plan:[/green] {title}")
+                return
+            for sc in ("week", "month"):
+                items = get_plan_items(sc)
+                print(f"\n[bold cyan]🎯 This {sc.capitalize()}[/bold cyan]")
+                if not items:
+                    print("  [dim]Nothing planned yet.[/dim]")
+                for pid, ptitle, pcat, pdone in items:
+                    box = "[green]✔[/green]" if pdone else "[ ]"
+                    print(f"  {box} [dim]#{pid}[/dim] {ptitle} [magenta]({pcat})[/magenta]")
+        except Exception as e:
+            print(f"[red]Error:[/red] {e}")
             raise typer.Exit(code=1)

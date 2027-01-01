@@ -2,13 +2,24 @@
 # Kosmo — Temporal orchestration engine for Sōzō
 # Handles: reminders, scheduling, DaemonV bridge
 
-import socket
+import datetime
+import fcntl
+import shutil
 import signal
+import socket
+import subprocess
 import sys
 import time
-import datetime
+
 from sozo.core.database import get_connection
-from sozo.core.repos import _run_query
+from sozo.core.repos import (
+    _run_query,
+    delete_reminder,
+    fetch_reminder_by_id,
+    insert_reminder,
+    update_reminder_due,
+)
+from sozo.core.runtime import SOZO_DIR
 
 DAEMONV_HOST = "localhost"
 DAEMONV_PORT = 9333
@@ -17,10 +28,7 @@ DAEMONV_PORT = 9333
 START_HOUR = 9
 END_HOUR = 17
 
-import fcntl
-import shutil
-import subprocess
-from sozo.core.runtime import SOZO_DIR
+WEEKDAYS = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
 
 
 def _send_notify_send(message: str) -> bool:
@@ -36,6 +44,7 @@ def _send_notify_send(message: str) -> bool:
         return res.returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
+
 
 # =========================================================
 # DAEMONV BRIDGE
@@ -64,6 +73,73 @@ def _send_to_daemonv(message: str) -> bool:
 
 
 # =========================================================
+# REMINDERS (ONCE + RECURRING)
+# =========================================================
+
+def _step_recurrence(dt: datetime.datetime, recurrence: str) -> datetime.datetime:
+    rec = recurrence.strip().lower()
+    if rec == "daily":
+        return dt + datetime.timedelta(days=1)
+    if rec == "weekly":
+        return dt + datetime.timedelta(weeks=1)
+    if rec == "monthly":
+        month = dt.month % 12 + 1
+        year = dt.year + (1 if dt.month == 12 else 0)
+        return dt.replace(year=year, month=month, day=min(dt.day, 28))
+    days = sorted(WEEKDAYS[d.strip()] for d in rec.split(",") if d.strip() in WEEKDAYS)
+    if days:
+        for offset in range(1, 8):
+            cand = dt + datetime.timedelta(days=offset)
+            if cand.weekday() in days:
+                return cand
+    return dt + datetime.timedelta(days=1)
+
+
+def next_due_timestamp(
+    due_dt: datetime.datetime,
+    recurrence: str,
+    now: datetime.datetime | None = None,
+) -> datetime.datetime:
+    now = now or datetime.datetime.now()
+    nxt = _step_recurrence(due_dt, recurrence)
+    while nxt <= now:
+        nxt = _step_recurrence(nxt, recurrence)
+    return nxt
+
+
+def create_reminder(
+    title: str,
+    due_at: datetime.datetime,
+    category: str = "personal",
+    recurrence: str | None = None,
+):
+    kind = "recurring" if recurrence else "once"
+    auto_delete = 0 if recurrence else 1
+    insert_reminder(
+        title.strip(),
+        category.strip().lower(),
+        kind,
+        due_at.isoformat(timespec="minutes"),
+        recurrence.strip().lower() if recurrence else None,
+        auto_delete,
+        datetime.datetime.now().isoformat(timespec="seconds"),
+    )
+
+
+def ack_reminder(reminder_id: int) -> str:
+    row = fetch_reminder_by_id(reminder_id)
+    if not row:
+        raise ValueError(f"Reminder #{reminder_id} not found.")
+    _, title, _, kind, due_at_str, recurrence, auto_delete = row
+    if kind == "once" or auto_delete:
+        delete_reminder(reminder_id)
+        return f"Completed & deleted: {title}"
+    nxt = next_due_timestamp(datetime.datetime.fromisoformat(due_at_str), recurrence or "daily")
+    update_reminder_due(reminder_id, nxt.isoformat(timespec="minutes"))
+    return f"Rescheduled '{title}' → {nxt.strftime('%a %Y-%m-%d %H:%M')}"
+
+
+# =========================================================
 # SCHEDULER
 # =========================================================
 
@@ -88,7 +164,7 @@ def auto_schedule_tasks() -> list:
            FROM events
            WHERE duration IS NOT NULL AND scheduled_start IS NULL
            ORDER BY priority ASC, id ASC""",
-        fetch_all=True
+        fetch_all=True,
     )
 
     if not pending:
@@ -101,7 +177,7 @@ def auto_schedule_tasks() -> list:
            WHERE scheduled_start >= ?
            ORDER BY scheduled_start DESC LIMIT 1""",
         (now.isoformat(),),
-        fetch_one=True
+        fetch_one=True,
     )
 
     if last_scheduled and last_scheduled[0]:
@@ -121,7 +197,6 @@ def auto_schedule_tasks() -> list:
         day_end = current_slot.replace(hour=END_HOUR, minute=0, second=0, microsecond=0)
         end_slot = current_slot + datetime.timedelta(minutes=duration)
 
-        # Push to next morning if task overflows END_HOUR or rolls past midnight
         if duration <= max_workday_minutes and end_slot > day_end:
             current_slot = _get_next_valid_time(day_end)
         elif duration > max_workday_minutes and current_slot.hour > START_HOUR:
@@ -132,7 +207,7 @@ def auto_schedule_tasks() -> list:
         _run_query(
             "UPDATE events SET scheduled_start = ? WHERE id = ?",
             (start_iso, task_id),
-            commit=True
+            commit=True,
         )
 
         warning = False
@@ -188,13 +263,45 @@ class KosmoEngine:
             lock_file.close()
 
     def check_due_events(self):
-        """Fire reminders for due events AND auto-scheduled task prompts."""
+        """Fire reminders for due `reminders` rows AND legacy `events` rows."""
         conn = get_connection()
         try:
             cursor = conn.cursor()
-            now = datetime.datetime.now().isoformat()
+            now_dt = datetime.datetime.now()
+            now_iso = now_dt.isoformat()
+            now_min = now_dt.isoformat(timespec="minutes")
 
-            cursor.execute("""
+            # 1. Dedicated `reminders` table (once -> auto-delete, recurring -> advance due_at)
+            cursor.execute(
+                """
+                SELECT id, title, category, kind, due_at, recurrence, auto_delete
+                FROM reminders
+                WHERE due_at <= ?
+                ORDER BY due_at ASC
+                """,
+                (now_min,),
+            )
+            due_reminders = cursor.fetchall()
+
+            for rem_id, title, category, kind, due_at_str, recurrence, auto_delete in due_reminders:
+                if self.send_nudge(f"{category} → {title}"):
+                    with conn:
+                        if kind == "once" or auto_delete:
+                            conn.execute("DELETE FROM reminders WHERE id = ?", (rem_id,))
+                        else:
+                            nxt = next_due_timestamp(
+                                datetime.datetime.fromisoformat(due_at_str),
+                                recurrence or "daily",
+                                now_dt,
+                            )
+                            conn.execute(
+                                "UPDATE reminders SET due_at = ? WHERE id = ?",
+                                (nxt.isoformat(timespec="minutes"), rem_id),
+                            )
+
+            # 2. Legacy `events` table reminders & scheduled tasks
+            cursor.execute(
+                """
                 SELECT id, category, value
                 FROM events
                 WHERE (
@@ -203,11 +310,12 @@ class KosmoEngine:
                     (scheduled_start <= ? AND scheduled_start IS NOT NULL)
                 )
                 AND reminded = 0
-            """, (now, now))
+                """,
+                (now_iso, now_iso),
+            )
+            due_events = cursor.fetchall()
 
-            rows = cursor.fetchall()
-
-            for event_id, category, value in rows:
+            for event_id, category, value in due_events:
                 message = f"{category} → {value}"
                 if self.send_nudge(message):
                     with conn:
@@ -226,7 +334,7 @@ class KosmoEngine:
         if sys.stdout.isatty():
             print(f"🔔 Reminder: {message}")
             return True
-        return False   
+        return False
 
     def _shutdown(self, signum, frame):
         print("\n👋 Kosmo entering silence.")

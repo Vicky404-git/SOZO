@@ -55,8 +55,13 @@ def main_callback(
     elif update:
         update_sozo()
     elif ctx.invoked_subcommand is None:
+        from sozo.core.repos import fetch_reminders
         print("\n[bold cyan]Sōzō[/bold cyan] — Life as Events")
-        print("Type [green]sozo --help[/green] to read the manual in terminal, or [green]sozo manual[/green] to open the file.\n")
+        rems = fetch_reminders()[:3]
+        if rems:
+            print("[bold magenta]⏰ Upcoming:[/bold magenta] " + " | ".join(f"#{r[0]} {r[1]} ({r[4][5:]})" for r in rems))
+        print("[dim]Quick commands:[/dim] [green]add[/green] · [green]log[/green] · [green]remind[/green] · [green]ack[/green] · [green]plan[/green] · [green]dash[/green]\n")
+
 
 # WIRE UP BOTH FILES!
 register_commands(app)

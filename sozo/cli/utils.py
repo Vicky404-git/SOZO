@@ -216,15 +216,29 @@ def export_mermaid_graph(graph_data, filename="network_graph.md"):
     print("[dim]Open this file in GitHub, Obsidian, or VSCode to see the 2D visualization.[/dim]")
 
 
-def display_dashboard(stats, today_events, timeline_grouped):
+def display_dashboard(stats, today_events, timeline_grouped, reminders=None, week_plans=None):
     layout = Layout()
     layout.split_column(Layout(name="header", size=3), Layout(name="main"))
     layout["main"].split_row(Layout(name="left", ratio=1), Layout(name="right", ratio=2))
-    layout["right"].split_column(Layout(name="today", ratio=1), Layout(name="timeline", ratio=2))
+    layout["left"].split_column(Layout(name="stats", ratio=2), Layout(name="plans", ratio=1))
+    layout["right"].split_column(
+        Layout(name="kosmo", size=6),
+        Layout(name="today", ratio=1),
+        Layout(name="timeline", ratio=2),
+    )
+
+    plan_text = "\n".join(
+        f"{'✔' if d else '•'} [dim]#{pid}[/dim] {t}" for pid, t, _, d in (week_plans or [])
+    ) or "[dim]sozo plan week \"...\"[/dim]"
+
+    rem_text = "\n".join(
+        f"[cyan]#{rid}[/cyan] [dim][{due[5:]}][/dim] {title}" for rid, title, _, _, due, _, _ in (reminders or [])
+    ) or "[dim]No pending reminders.[/dim]"
 
     layout["header"].update(Panel(Align.center("[bold cyan]🌌 Sōzō Command Center[/bold cyan]"), style="blue"))
-
-    layout["left"].update(Panel(format_stats(stats), title="[bold yellow]📊 Activity Stats[/bold yellow]", border_style="yellow"))
+    layout["stats"].update(Panel(format_stats(stats), title="[bold yellow]📊 Activity Stats[/bold yellow]", border_style="yellow"))
+    layout["plans"].update(Panel(plan_text, title="[bold green]🎯 This Week[/bold green]", border_style="green"))
+    layout["kosmo"].update(Panel(rem_text, title="[bold magenta]⏰ Kosmo Reminders[/bold magenta]", border_style="magenta"))
     layout["today"].update(Panel(format_today_events(today_events), title="[bold cyan]⚡ Today's Actions[/bold cyan]", border_style="cyan"))
     layout["timeline"].update(Panel(format_timeline_preview(timeline_grouped), title="[bold blue]📅 Recent Timeline[/bold blue]", border_style="blue"))
 
